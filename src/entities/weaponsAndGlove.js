@@ -820,12 +820,15 @@
                 );
             }
             if (this.chargeOrbMesh && curWeapon.id === 'nova') {
-                const novaS = isCharging ? (1 + chargeRatio * 3.1) : (0.92 + Math.sin(tNow * 1.5) * 0.1);
+                const novaS = isCharging
+                    ? (1 + Math.min(7.5, Math.sqrt(Math.max(0, chargeSeconds)) * 2.5 + chargeRatio * 1.1))
+                    : (0.92 + Math.sin(tNow * 1.5) * 0.1);
                 this.chargeOrbMesh.scale.setScalar(novaS);
+                this.chargeOrbMesh.material.color.setHex(chargeSeconds > 3.0 ? 0xfacc15 : (chargeSeconds > 1.2 ? 0x67e8f9 : 0x34d399));
                 this.chargeFins.forEach(f => {
-                    const spread = 0.1 + (isCharging ? chargeRatio * 0.09 : Math.sin(tNow * 0.8) * 0.008);
-                    f.mesh.position.x = Math.cos(f.angle + tNow * 0.8) * spread;
-                    f.mesh.position.y = Math.sin(f.angle + tNow * 0.8) * spread + 0.02;
+                    const spread = 0.1 + (isCharging ? Math.min(0.24, chargeRatio * 0.075) : Math.sin(tNow * 0.8) * 0.008);
+                    f.mesh.position.x = Math.cos(f.angle + tNow * (isCharging ? 3.2 : 0.8)) * spread;
+                    f.mesh.position.y = Math.sin(f.angle + tNow * (isCharging ? 3.2 : 0.8)) * spread + 0.02;
                     f.mesh.rotation.z = f.angle + tNow * 0.8;
                 });
             }

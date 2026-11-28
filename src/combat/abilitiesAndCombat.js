@@ -145,13 +145,14 @@
          */
         getWeaponStats(weaponIdx, weaponLvl, equippedAttMap) {
             const base = XB.WEAPONS[weaponIdx];
-            let dmgMult = 1 + (weaponLvl - 1) * 0.14;
-            let ammoMult = 1 + (weaponLvl - 1) * 0.15; // Upgrading weapon increases Magazine capacity!
+            const lvlOffset = Math.max(0, weaponLvl - 1);
+            let dmgMult = 1 + lvlOffset * 0.24 + Math.max(0, weaponLvl - 5) * 0.06;
+            let ammoMult = 1 + lvlOffset * 0.22; // Stronger mag growth per upgrade!
             let spreadMult = 1.0;
             let recoilMult = 1.0;
-            let reloadMult = 1.0;
-            let rateMult = 1.0;
-            let critMult = 1.75 + (base.critBonus || 0);
+            let reloadMult = Math.max(0.55, 1 - lvlOffset * 0.022);
+            let rateMult = Math.max(0.62, 1 - lvlOffset * 0.02);
+            let critMult = 1.75 + (base.critBonus || 0) + lvlOffset * 0.03;
             let polyBurst = false;
             let cryoHit = 0;
             let shockHit = 0;
@@ -188,8 +189,8 @@
                 maxAmmo: base.usesPolymer ? Math.round(this.maxPolymerEnergy) : Math.max(1, Math.round(base.maxAmmo * ammoMult)),
                 spread: base.spread * spreadMult,
                 recoilMult,
-                reloadTime: base.reloadTime * reloadMult,
-                fireRate: base.fireRate * rateMult,
+                reloadTime: Math.max(0.28, base.reloadTime * reloadMult),
+                fireRate: Math.max(0.022, base.fireRate * rateMult),
                 critMult,
                 polyBurst,
                 cryoHit,
@@ -891,14 +892,15 @@
             const muzzleWorld = this.vm.getMuzzleWorldPos();
             this.vm.onWeaponFire(weaponIdx, weaponCfg, stats.recoilMult);
             this.sound.playShoot(weaponCfg.id);
-            XB.events.emit('camera:shake', { intensity: 0.18 * ratio });
+            XB.events.emit('camera:shake', { intensity: Math.min(0.65, 0.18 + ratio * 0.14) });
 
             const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
             const dmgMult = (gameCtx.armor ? gameCtx.armor.weaponDmgMult : 1.0)
                 * (this.polymerFireBuffTimer > 0 ? 1.4 : 1.0);
 
-            const orbRadius = 0.25 + ratio * 0.38;
-            const orbMesh = new THREE.Mesh(new THREE.SphereGeometry(orbRadius, 14, 14), new THREE.MeshBasicMaterial({ color: 0xa7f3d0 }));
+            const orbRadius = Math.min(2.6, 0.28 + Math.sqrt(Math.max(0.2, ratio)) * 0.48);
+            const coreColor = ratio > 3.2 ? 0xfacc15 : (ratio > 1.5 ? 0x67e8f9 : 0xa7f3d0);
+            const orbMesh = new THREE.Mesh(new THREE.SphereGeometry(orbRadius, 14, 14), new THREE.MeshBasicMaterial({ color: coreColor }));
             const halo = new THREE.Mesh(new THREE.SphereGeometry(orbRadius * 1.55, 12, 12), new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.45 }));
             orbMesh.add(halo);
             orbMesh.position.copy(muzzleWorld);
@@ -906,12 +908,13 @@
 
             this.playerOrbs.push({
                 mesh: orbMesh,
-                vel: dir.multiplyScalar(34 + ratio * 16),
+                vel: dir.multiplyScalar(34 + Math.min(22, ratio * 5.0)),
                 gravity: 0,
-                damage: Math.round(stats.damage * dmgMult * (0.38 + ratio * 0.96)),
-                blastRadius: 6.2 + ratio * 8.5,
-                life: 3.8,
+                damage: Math.round(stats.damage * dmgMult * (0.45 + ratio * 1.18)),
+                blastRadius: 6.4 + Math.min(34.0, ratio * 5.2),
+                life: 4.5,
                 ratio,
+                orbRadius,
                 kind: 'nova'
             });
         }

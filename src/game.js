@@ -821,7 +821,7 @@
                 ? snap.equippedWeaponSlots.map(i => Math.max(0, Math.min(wCount - 1, Number(i) || 0)))
                 : [0, 1, 2, 3, 4, 5];
             this.activeWeaponSlot = Math.max(0, Math.min(5, Number(snap.activeWeaponSlot) || 0));
-            this.weaponLevels = XB.WEAPONS.map((_, i) => Math.max(1, Math.min(12, Number(snap.weaponLevels && snap.weaponLevels[i]) || 1)));
+            this.weaponLevels = XB.WEAPONS.map((_, i) => Math.max(1, Math.min(20, Number(snap.weaponLevels && snap.weaponLevels[i]) || 1)));
             this.ownedAttachments = XB.WEAPONS.map((_, i) => new Set(Array.isArray(snap.ownedAttachments && snap.ownedAttachments[i]) ? snap.ownedAttachments[i] : []));
             this.equippedAttachments = XB.WEAPONS.map((_, i) => ({
                 barrel: null, mag: null, optic: null, core: null,
@@ -1155,8 +1155,8 @@
 
         upgradeWeapon(weaponIdx) {
             const lvl = this.weaponLevels[weaponIdx];
-            if (lvl >= 12) return;
-            const cost = 35 + lvl * 42;
+            if (lvl >= 20) return;
+            const cost = 35 + lvl * 45;
             if (this.coins < cost) return;
             this.coins -= cost;
             this.weaponLevels[weaponIdx]++;
@@ -1309,7 +1309,8 @@
             }
 
             if (this.reloading || this.ammo[wIdx] <= 0) return;
-            const ratio = Math.min(1, Math.max(0.25, this.chargeTime / w.maxChargeTime));
+            const effCharge = Math.max(0.2, this.chargeTime);
+            const ratio = 0.35 + effCharge * 1.15;
             this.chargeTime = 0;
             this.ui.elChargeFill.style.width = '0%';
             if (this.vm.chargeOrbMesh) this.vm.chargeOrbMesh.scale.setScalar(1);
@@ -1691,13 +1692,14 @@
                     this.sound.playChargeTick(Math.min(1.8, this.chargeTime / 3.0));
                 }
             } else if (this.isCharging && curWeapon.kind === 'charge') {
-                this.chargeTime = Math.min(curWeapon.maxChargeTime, this.chargeTime + dt);
-                const ratio = this.chargeTime / curWeapon.maxChargeTime;
-                this.ui.elChargeFill.style.width = `${Math.round(ratio * 100)}%`;
-                this.chargeTickAcc += dt;
+                // UNBOUNDED / INFINITE HOLD CHARGING FOR SUPERNOVA!
+                this.chargeTime += rawDt;
+                const pct = Math.min(100, Math.round((this.chargeTime / 3.5) * 100));
+                this.ui.elChargeFill.style.width = `${pct}%`;
+                this.chargeTickAcc += rawDt;
                 if (this.chargeTickAcc >= 0.14) {
                     this.chargeTickAcc = 0;
-                    this.sound.playChargeTick(ratio);
+                    this.sound.playChargeTick(Math.min(1.8, this.chargeTime / 3.0));
                 }
             } else if (this.mouseDown && curWeapon.auto && !this.ui.wheelOpen && !this.building.buildMode) {
                 this.tryFire();
@@ -1787,6 +1789,11 @@
                 const m = 0.75 + this.chargeTime * 1.48 + (this.pumpedPolymer / 100) * 1.15;
                 const bR = Math.round(6.2 + Math.min(34, this.chargeTime * 4.8 + this.pumpedPolymer * 0.045));
                 moveTag = `СФЕРА ${this.chargeTime.toFixed(1)}с • x${m.toFixed(1)} • ВЗРЫВ ${bR}М`;
+            } else if (this.isCharging && curWeapon.kind === 'charge') {
+                const ratioPreview = 0.35 + Math.max(0.2, this.chargeTime) * 1.15;
+                const m = 0.45 + ratioPreview * 1.18;
+                const bR = Math.round(6.4 + Math.min(34.0, ratioPreview * 5.2));
+                moveTag = `СУПЕРНОВА ${this.chargeTime.toFixed(1)}с • x${m.toFixed(1)} • ВЗРЫВ ${bR}М`;
             } else if (this.playerCryoSlowTimer > 0 && !moveTag) {
                 moveTag = 'КРИО-ЗАМЕДЛЕНИЕ';
             }
@@ -1803,9 +1810,9 @@
             }
 
             // 5. ViewModels
-            const chargeRatio = curWeapon.kind === 'polymer_sphere'
+            const chargeRatio = (curWeapon.kind === 'polymer_sphere' || curWeapon.kind === 'charge')
                 ? Math.min(3.5, this.chargeTime / 2.2)
-                : (curWeapon.maxChargeTime ? this.chargeTime / curWeapon.maxChargeTime : 0);
+                : 0;
             const moveRight = (this.keys['KeyD'] ? 1 : 0) - (this.keys['KeyA'] ? 1 : 0);
             this.vm.update(rawDt, {
                 weaponIndex: wIdx,

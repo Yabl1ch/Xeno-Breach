@@ -22,35 +22,48 @@
                 slot: 'barrel',
                 name: 'Компенсатор-Стабилизатор',
                 costCoins: 55,
-                desc: '-38% разброс, -30% отдача при стрельбе.',
-                spreadMult: 0.62,
-                recoilMult: 0.7
+                desc: '-48% разброс, -40% отдача при стрельбе и +10% урона.',
+                dmgMult: 1.10,
+                spreadMult: 0.52,
+                recoilMult: 0.6
             },
             {
                 id: 'accelerator',
                 slot: 'barrel',
                 name: 'Сингулярный Удлинитель',
                 costCoins: 85,
-                desc: '+22% урон и повышенная бронебойность.',
-                dmgMult: 1.22
+                desc: '+34% базовый урон и повышенная бронебойность.',
+                dmgMult: 1.34
             },
             {
                 id: 'cryo_diffuser',
                 slot: 'barrel',
                 name: 'Крио-Диффузор Ствола',
                 costCoins: 145,
-                desc: '+18% урон и замедление сервоприводов роботов при попадании.',
-                dmgMult: 1.18,
-                cryoHit: 1.3
+                desc: '+28% урон и сильное крио-замедление роботов при попадании.',
+                dmgMult: 1.28,
+                cryoHit: 1.8
             },
             {
                 id: 'titan_rifling',
                 slot: 'barrel',
                 name: 'Титановая Нарезка МК-II',
                 costCoins: 185,
-                desc: '+34% базовый урон и -18% разброс пуль.',
-                dmgMult: 1.34,
-                spreadMult: 0.82
+                desc: '+48% базовый урон, +20% крит в голову и -24% разброс пуль.',
+                dmgMult: 1.48,
+                critBonus: 0.20,
+                spreadMult: 0.76
+            },
+            {
+                id: 'omega_accelerator',
+                slot: 'barrel',
+                name: 'АПЕКС-УСКОРИТЕЛЬ Ω',
+                costCoins: 320,
+                desc: '+68% урон оружия, -28% разброс и крио-шок перегрузка целей!',
+                dmgMult: 1.68,
+                spreadMult: 0.72,
+                cryoHit: 2.0,
+                shockHit: 1.6
             }
         ],
         mag: [
@@ -59,34 +72,45 @@
                 slot: 'mag',
                 name: 'Расширенный Барабан',
                 costCoins: 60,
-                desc: '+45% к ёмкости обоймы/резервуара.',
-                ammoMult: 1.45
+                desc: '+65% к ёмкости обоймы/резервуара.',
+                ammoMult: 1.65
             },
             {
                 id: 'fastmag',
                 slot: 'mag',
                 name: 'Быстрый Магнит-Эжектор',
                 costCoins: 70,
-                desc: '-35% время перезарядки.',
-                reloadMult: 0.65
+                desc: '-45% время перезарядки и +10% темп огня.',
+                reloadMult: 0.55,
+                rateMult: 0.90
             },
             {
                 id: 'nanoloader',
                 slot: 'mag',
                 name: 'Нано-Автоподатчик',
                 costCoins: 155,
-                desc: '+65% обойма и -28% время перезарядки.',
-                ammoMult: 1.65,
-                reloadMult: 0.72
+                desc: '+90% обойма и -38% время перезарядки.',
+                ammoMult: 1.90,
+                reloadMult: 0.62
             },
             {
                 id: 'poly_shunt',
                 slot: 'mag',
                 name: 'Полимер-Шунт Обоймы',
                 costCoins: 180,
-                desc: '+25% обойма + попадания восстанавливают Полимер перчатки!',
-                ammoMult: 1.25,
-                polyRestore: 1.5
+                desc: '+45% обойма + каждое попадание восстанавливает +2.5 Полимера перчатки!',
+                ammoMult: 1.45,
+                polyRestore: 2.5
+            },
+            {
+                id: 'quantum_drum',
+                slot: 'mag',
+                name: 'КВАНТОВЫЙ КАСКАД Ω',
+                costCoins: 295,
+                desc: '+120% ёмкость обоймы, -45% перезарядка и +3.5 Полимера за попадание!',
+                ammoMult: 2.20,
+                reloadMult: 0.55,
+                polyRestore: 3.5
             }
         ],
         optic: [
@@ -95,36 +119,48 @@
                 slot: 'optic',
                 name: 'Крит-Визор «СОКОЛ»',
                 costCoins: 65,
-                desc: '+30% множитель критических попаданий в голову.',
-                critBonus: 0.3
+                desc: '+45% множитель критических попаданий в голову и +10% урон.',
+                dmgMult: 1.10,
+                critBonus: 0.45
             },
             {
                 id: 'smartlink',
                 slot: 'optic',
                 name: 'Нейро-Прицел Таргет',
                 costCoins: 90,
-                desc: '+15% базовый урон и -20% разброс.',
-                dmgMult: 1.15,
-                spreadMult: 0.8
+                desc: '+26% базовый урон и -32% разброс.',
+                dmgMult: 1.26,
+                spreadMult: 0.68
             },
             {
                 id: 'gyro_stabilizer',
                 slot: 'optic',
                 name: 'Гиро-Стабилизатор БХОП',
                 costCoins: 140,
-                desc: '-55% разброс на бегу и -40% отдача оружия.',
-                spreadMult: 0.45,
-                recoilMult: 0.6
+                desc: '-65% разброс в движении и -50% отдача оружия.',
+                spreadMult: 0.35,
+                recoilMult: 0.5
             },
             {
                 id: 'ballistic_ai',
                 slot: 'optic',
                 name: 'Баллистик-ИИ «СПЕКТР»',
                 costCoins: 195,
-                desc: '+26% урон, +45% крит-бонус в голову и -30% разброс.',
-                dmgMult: 1.26,
-                critBonus: 0.45,
-                spreadMult: 0.7
+                desc: '+40% урон, +60% крит-бонус в голову и -38% разброс.',
+                dmgMult: 1.40,
+                critBonus: 0.60,
+                spreadMult: 0.62
+            },
+            {
+                id: 'oracle_visor',
+                slot: 'optic',
+                name: 'НЕЙРО-ОРАКУЛ Ω',
+                costCoins: 315,
+                desc: '+50% урон, +85% крит в голову и лазерная точность (-55% разброс)!',
+                dmgMult: 1.50,
+                critBonus: 0.85,
+                spreadMult: 0.45,
+                recoilMult: 0.65
             }
         ],
         core: [
@@ -133,16 +169,16 @@
                 slot: 'core',
                 name: 'Крио-Охладитель Затвора',
                 costCoins: 75,
-                desc: '+20% скорострельность оружия.',
-                rateMult: 0.83
+                desc: '+32% скорострельность оружия.',
+                rateMult: 0.76
             },
             {
                 id: 'polymer_core',
                 slot: 'core',
                 name: 'Полимерные Сердечники',
                 costCoins: 105,
-                desc: '+12% урон + каждый 4-й выстрел создаёт плазменную вспышку по области!',
-                dmgMult: 1.12,
+                desc: '+22% урон + каждый выстрел с зарядом создаёт плазменную вспышку!',
+                dmgMult: 1.22,
                 polyBurst: true
             },
             {
@@ -150,19 +186,31 @@
                 slot: 'core',
                 name: 'Шоковое Ядро «ВОЛЬТ»',
                 costCoins: 165,
-                desc: '+18% урон и электрошок целей (снижает их скорость и броню).',
-                dmgMult: 1.18,
-                shockHit: 1.4
+                desc: '+30% урон, +12% скорострельность и сильный электрошок целей.',
+                dmgMult: 1.30,
+                rateMult: 0.89,
+                shockHit: 1.8
             },
             {
                 id: 'void_core',
                 slot: 'core',
-                name: 'Сингулярный Заряд Ω',
+                name: 'Сингулярный Заряд МК-II',
                 costCoins: 225,
-                desc: '+30% урон, +12% скорострельность и плазмо-вспышка по области!',
-                dmgMult: 1.30,
-                rateMult: 0.88,
+                desc: '+44% урон, +20% скорострельность и взрывная плазмо-вспышка!',
+                dmgMult: 1.44,
+                rateMult: 0.83,
                 polyBurst: true
+            },
+            {
+                id: 'supernova_core',
+                slot: 'core',
+                name: 'ТЕРМОЯДЕРНОЕ ЯДРО Ω',
+                costCoins: 365,
+                desc: '+58% урон, +28% скорострельность и мощная плазмо-волна по площади!',
+                dmgMult: 1.58,
+                rateMult: 0.78,
+                polyBurst: true,
+                shockHit: 1.5
             }
         ]
     };
@@ -257,13 +305,13 @@
             id: 'nova',
             name: 'ПУШКА «СУПЕРНОВА»',
             shortName: 'Супернова',
-            note: 'Зажмите ЛКМ для зарядки — взрывная сфера на обойме!',
+            note: 'БЕСКОНЕЧНАЯ зарядка! Чем дольше держите ЛКМ — тем мощнее термоядерный взрыв и ударная волна!',
             costCoins: 0,
             starterSlot: 4,
-            damage: 410,
-            fireRate: 0.72,
+            damage: 440,
+            fireRate: 0.68,
             maxAmmo: 4,
-            reloadTime: 1.9,
+            reloadTime: 1.85,
             pellets: 1,
             spread: 0.004,
             color: 0x22c55e,

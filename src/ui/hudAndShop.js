@@ -405,7 +405,7 @@
                     return g.coins >= w.costCoins && g.crystals >= (w.costCrystals || 0);
                 }
                 const lvl = g.weaponLevels[i];
-                return lvl < 12 && g.coins >= (35 + lvl * 42);
+                return lvl < 20 && g.coins >= (35 + lvl * 45);
             });
 
             let attReady = (g.coins >= 35 && g.medkitCount < g.maxMedkits) || (g.coins >= 40 && g.boostCharges < g.maxBoostCharges) || g.coins >= 150;
@@ -762,8 +762,8 @@
                 const unlocked = g.unlockedWeapons.has(idx);
                 const equippedSlot = g.equippedWeaponSlots.indexOf(idx);
                 const lvl = g.weaponLevels[idx];
-                const maxed = lvl >= 12;
-                const upgCost = 35 + lvl * 42;
+                const maxed = lvl >= 20;
+                const upgCost = 35 + lvl * 45;
                 const stats = g.combat.getWeaponStats(idx, lvl, g.equippedAttachments[idx]);
                 const needCrys = w.costCrystals || 0;
                 const canBuy = !unlocked && g.coins >= w.costCoins && g.crystals >= needCrys;
@@ -792,8 +792,8 @@
                             <p class="shop-card-desc">${w.note}</p>
                         </div>
                         <div class="lvl-progress-wrap">
-                            <span>УР.${lvl}/12</span>
-                            <div class="lvl-track"><div class="lvl-fill" style="width:${(lvl / 12) * 100}%"></div></div>
+                            <span>УР.${lvl}/20</span>
+                            <div class="lvl-track"><div class="lvl-fill" style="width:${(lvl / 20) * 100}%"></div></div>
                         </div>
                         <div class="shop-stats-mini font-mono">
                             <span>УРОН: ${stats.damage}${w.pellets > 1 ? ` x${w.pellets}` : ''}</span>
@@ -994,7 +994,7 @@
 
             html += this._sectionHead(
                 '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
-                'ТЮНИНГ ОРУЖИЯ (16 ОБВЕСОВ)',
+                'ТЮНИНГ ОРУЖИЯ (20 ОБВЕСОВ)',
                 'Выберите пушку ниже и установите до 4 модификаций: Ствол, Магазин, Оптику и Ядро'
             );
 
@@ -1013,7 +1013,7 @@
             html += `
                 <div class="shop-guide-banner">
                     <div>
-                        <strong>${w.name} (Ур. ${g.weaponLevels[wIdx]}/12)</strong>
+                        <strong>${w.name} (Ур. ${g.weaponLevels[wIdx]}/20)</strong>
                         <span class="font-mono"> • Урон ${stats.damage} • Обойма ${w.usesPolymer ? 'ПОЛИМЕР' : stats.maxAmmo} • Разброс ${(stats.spread * 100).toFixed(1)}% • Перезарядка ${stats.reloadTime.toFixed(2)}с</span>
                     </div>
                 </div>
