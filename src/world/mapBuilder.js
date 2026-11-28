@@ -1347,13 +1347,48 @@
         }
 
         sampleFlowDirection(wx, wz, outVec) {
+            const dim = this.NAV_DIM;
             const { gx, gz } = this.worldToNav(wx, wz);
-            const idx = gz * this.NAV_DIM + gx;
+            const idx = gz * dim + gx;
             const fx = this.flowDirX[idx];
             const fz = this.flowDirZ[idx];
             if (fx !== 0 || fz !== 0) {
                 outVec.set(fx, 0, fz);
                 return true;
+            }
+            // Recovery if robot was pushed onto a navBlocked edge cell: steer smoothly into nearest clear low-cost neighbor cell!
+            let bestDist = 32767;
+            let bestNx = -1;
+            let bestNz = -1;
+            for (let r = 1; r <= 2; r++) {
+                for (let dz = -r; dz <= r; dz++) {
+                    for (let dx = -r; dx <= r; dx++) {
+                        if (dx === 0 && dz === 0) continue;
+                        const nx = gx + dx;
+                        const nz = gz + dz;
+                        if (nx < 0 || nx >= dim || nz < 0 || nz >= dim) continue;
+                        const nIdx = nz * dim + nx;
+                        const dVal = this.flowDist[nIdx];
+                        if (dVal >= 0 && !this.navBlocked[nIdx] && dVal < bestDist) {
+                            bestDist = dVal;
+                            bestNx = nx;
+                            bestNz = nz;
+                        }
+                    }
+                }
+                if (bestNx !== -1) break;
+            }
+            if (bestNx !== -1) {
+                const nIdx = bestNz * dim + bestNx;
+                const cellCenterX = -this.NAV_HALF + (bestNx + 0.5) * this.NAV_CELL;
+                const cellCenterZ = -this.NAV_HALF + (bestNz + 0.5) * this.NAV_CELL;
+                const vx = (cellCenterX - wx) + this.flowDirX[nIdx] * 1.4;
+                const vz = (cellCenterZ - wz) + this.flowDirZ[nIdx] * 1.4;
+                const len = Math.hypot(vx, vz);
+                if (len > 0.001) {
+                    outVec.set(vx / len, 0, vz / len);
+                    return true;
+                }
             }
             return false;
         }

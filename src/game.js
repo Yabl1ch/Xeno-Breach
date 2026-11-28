@@ -1088,50 +1088,56 @@
                 if (active) d.openTimer = 3.2;
             });
 
-            // Steep Wave 7 -> 18+ Hardcore Escalation across All 22 Robot Classes!
-            const total = 14 + waveNum * 7 + Math.max(0, waveNum - 6) * 3;
+            // Steep Wave 7 -> 18+ Hardcore Escalation across All 32 Robot Classes!
+            const total = 15 + waveNum * 7 + Math.max(0, waveNum - 6) * 3;
             for (let i = 0; i < total; i++) {
                 const r = Math.random();
                 if (waveNum % 5 === 0 && i === total - 1) {
-                    this.enemiesToSpawn.push(waveNum >= 10 ? 'dreadnought' : 'overlord');
+                    this.enemiesToSpawn.push(waveNum >= 15 ? 'apex_juggernaut' : (waveNum >= 10 ? 'dreadnought' : 'overlord'));
                 } else if (waveNum >= 18 && (i === Math.floor(total * 0.4) || i === Math.floor(total * 0.78))) {
-                    this.enemiesToSpawn.push(i % 2 === 0 ? 'dreadnought' : 'overlord');
-                } else if (waveNum >= 10 && i === Math.floor(total * 0.55)) {
-                    this.enemiesToSpawn.push(waveNum >= 14 ? 'dreadnought' : 'overlord');
-                } else if (waveNum >= 9 && r < 0.07) {
+                    this.enemiesToSpawn.push(i % 2 === 0 ? 'apex_juggernaut' : 'dreadnought');
+                } else if (waveNum >= 12 && i === Math.floor(total * 0.55)) {
+                    this.enemiesToSpawn.push(waveNum >= 16 ? 'apex_juggernaut' : 'dreadnought');
+                } else if (waveNum >= 9 && r < 0.06) {
                     this.enemiesToSpawn.push('siege_ram');
-                } else if (waveNum >= 8 && r < 0.14) {
+                } else if (waveNum >= 8 && r < 0.12) {
                     this.enemiesToSpawn.push('plasma_mortar');
-                } else if (waveNum >= 11 && r < 0.23) {
+                } else if (waveNum >= 6 && r < 0.17) {
+                    this.enemiesToSpawn.push('laser_sweeper');
+                } else if (waveNum >= 5 && r < 0.23) {
+                    this.enemiesToSpawn.push(r < 0.19 ? 'titan_shield' : (r < 0.21 ? 'gravity_puller' : 'stalker_cloak'));
+                } else if (waveNum >= 4 && r < 0.30) {
+                    this.enemiesToSpawn.push(r < 0.255 ? 'emp_disruptor' : (r < 0.28 ? 'rocket_trooper' : 'shock_lancer'));
+                } else if (waveNum >= 3 && r < 0.36) {
+                    this.enemiesToSpawn.push(r < 0.33 ? 'medic_drone' : 'acid_spitter');
+                } else if (waveNum >= 11 && r < 0.43) {
                     this.enemiesToSpawn.push('heavy_gunner');
-                } else if (waveNum >= 7 && r < 0.30) {
-                    this.enemiesToSpawn.push(r < 0.265 ? 'phantom_blade' : 'drone_swarm');
-                } else if (waveNum >= 5 && r < 0.39) {
+                } else if (waveNum >= 7 && r < 0.49) {
+                    this.enemiesToSpawn.push(r < 0.46 ? 'phantom_blade' : 'drone_swarm');
+                } else if (waveNum >= 5 && r < 0.56) {
                     this.enemiesToSpawn.push('gunner');
-                } else if (waveNum >= 3 && r < 0.46) {
+                } else if (waveNum >= 3 && r < 0.62) {
                     this.enemiesToSpawn.push('turret_killer');
-                } else if (waveNum >= 2 && r < 0.52) {
+                } else if (waveNum >= 2 && r < 0.67) {
                     this.enemiesToSpawn.push('sapper');
-                } else if (waveNum >= 6 && r < 0.58) {
+                } else if (waveNum >= 6 && r < 0.72) {
                     this.enemiesToSpawn.push('aegis_commander');
-                } else if (waveNum >= 5 && r < 0.64) {
+                } else if (waveNum >= 5 && r < 0.77) {
                     this.enemiesToSpawn.push('rail_enforcer');
-                } else if (waveNum >= 4 && r < 0.70) {
-                    this.enemiesToSpawn.push(r < 0.67 ? 'cryo_trooper' : 'pyro_trooper');
-                } else if (waveNum >= 2 && r < 0.76) {
-                    this.enemiesToSpawn.push('berserker');
                 } else if (waveNum >= 4 && r < 0.82) {
+                    this.enemiesToSpawn.push(r < 0.795 ? 'cryo_trooper' : 'pyro_trooper');
+                } else if (waveNum >= 2 && r < 0.86) {
+                    this.enemiesToSpawn.push('berserker');
+                } else if (waveNum >= 4 && r < 0.90) {
                     this.enemiesToSpawn.push('brute');
-                } else if (waveNum >= 2 && r < 0.87) {
-                    this.enemiesToSpawn.push(i % 2 === 0 ? 'gunner' : 'drone_swarm');
-                } else if (waveNum >= 3 && r < 0.92) {
+                } else if (waveNum >= 3 && r < 0.94) {
                     this.enemiesToSpawn.push('grenadier');
-                } else if (r < 0.96) {
+                } else if (r < 0.97) {
                     this.enemiesToSpawn.push('shieldbearer');
-                } else if (waveNum >= 2 && r < 0.98) {
+                } else if (waveNum >= 2 && r < 0.985) {
                     this.enemiesToSpawn.push('leaper');
                 } else {
-                    this.enemiesToSpawn.push(waveNum >= 7 ? 'gunner' : (r < 0.99 ? 'spitter' : 'scout'));
+                    this.enemiesToSpawn.push(waveNum >= 7 ? 'gunner' : (r < 0.992 ? 'spitter' : 'scout'));
                 }
             }
 
@@ -1218,7 +1224,19 @@
             if (hitMeta && hitMeta.cryoSlow) {
                 this.playerCryoSlowTimer = Math.max(this.playerCryoSlowTimer, hitMeta.cryoSlow);
             }
-            const extraHeat = (hitMeta && hitMeta.isPyro) ? 1.15 : 1.0;
+            if (hitMeta && hitMeta.empDrain > 0) {
+                this.combat.polymerEnergy = Math.max(0, this.combat.polymerEnergy - hitMeta.empDrain);
+            }
+            if (hitMeta && hitMeta.gravityPull > 0 && attackerPos) {
+                const dx = attackerPos.x - this.player.pos.x;
+                const dz = attackerPos.z - this.player.pos.z;
+                const d = Math.hypot(dx, dz);
+                if (d > 1.5) {
+                    this.player.vel.x += (dx / d) * hitMeta.gravityPull;
+                    this.player.vel.z += (dz / d) * hitMeta.gravityPull;
+                }
+            }
+            const extraHeat = (hitMeta && (hitMeta.isPyro || hitMeta.isAcid)) ? 1.16 : 1.0;
 
             const armor = this.getEffectiveArmor();
             let effective = amount * extraHeat * (1 - armor.damageReduction);

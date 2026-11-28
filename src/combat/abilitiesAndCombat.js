@@ -926,6 +926,9 @@
             if (alien.dying || alien.hp <= 0) return false;
 
             let finalDmg = damage;
+            if (alien._shieldedTimer > 0) {
+                finalDmg *= isHeadshot ? 0.88 : 0.72;
+            }
             if (alien.freezeTimer > 0) finalDmg *= 1.65;
             if (this.polymerFireBuffTimer > 0) {
                 alien.burnTimer = Math.max(alien.burnTimer, 3.0);
@@ -937,6 +940,7 @@
             alien.hp -= finalDmg;
             alien.hitFlash = 0.12;
             alien.flinchTimer = 0.16;
+            alien._revealTimer = 2.2;
             this._spawnParticles(hitPoint, fxColor, isHeadshot ? 9 : 5, 6);
 
             if (alien.hp <= 0) {
@@ -1259,8 +1263,17 @@
                 if (wallSweep.hit) {
                     const hitPt = wallSweep.point || b.mesh.position;
                     const isHolo = wallSweep.box && wallSweep.box.isShieldScreen;
-                    this._spawnParticles(hitPt, isHolo ? 0x34d399 : b.color, isHolo ? 8 : 4, 4);
+                    this._spawnParticles(hitPt, isHolo ? 0x34d399 : b.color, isHolo ? 8 : (b.isRocket ? 12 : 4), b.isRocket ? 8 : 4);
                     if (isHolo) this.sound.playShieldBlock();
+                    if (b.isRocket && !isHolo) {
+                        this._spawnShockwave(hitPt, 3.8, b.color, 0.25);
+                        if (wallSweep.box && wallSweep.box.structureRef && gameCtx.onDamageStructure) {
+                            gameCtx.onDamageStructure(wallSweep.box.structureRef, b.damage * (b.isAcid ? 1.85 : 1.45), null);
+                        }
+                        if (hitPt.distanceTo(playerCenter) < 3.8) {
+                            gameCtx.damagePlayer(b.damage * 0.65, hitPt, b);
+                        }
+                    }
                     releaseBullet(b);
                     this.enemies.enemyBullets.splice(i, 1);
                     continue;
@@ -1305,6 +1318,9 @@
                             const dXZ = Math.hypot(b.mesh.position.x - tx, b.mesh.position.z - tz);
                             if (dXZ < 1.38 && b.mesh.position.y >= ty - 0.35 && b.mesh.position.y <= ty + 2.45) {
                                 dmgTurretFn(tr, b.damage * (b.turretMult || 1.35), null);
+                                if (b.empSlowTurret > 0) {
+                                    tr.empSlowTimer = Math.max(tr.empSlowTimer || 0, b.empSlowTurret);
+                                }
                                 this._spawnParticles(b.mesh.position, b.color, 5, 4);
                                 releaseBullet(b);
                                 this.enemies.enemyBullets.splice(i, 1);

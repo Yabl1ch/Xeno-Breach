@@ -1041,7 +1041,7 @@
             const dmg = customStats ? customStats.damage : (isGatling ? (isMini ? 20 : 28) : 32);
             const fireInterval = customStats ? customStats.fireRate : (isGatling ? (isMini ? 0.115 : 0.075) : 0.26);
             const range = customStats ? customStats.range : (isGatling ? 46 : 38);
-            const baseHp = isGatling ? 680 : 340;
+            const baseHp = isGatling ? 760 : 380;
 
             const tObj = {
                 kind,
@@ -1160,8 +1160,12 @@
                     t.headPivot.rotation.y += diff * Math.min(1, dt * 12);
                     t.headPivot.rotation.x += (targetPitch - t.headPivot.rotation.x) * Math.min(1, dt * 10);
 
-                    t.spinVel = t.isGatling ? 32 : 0;
-                    t.fireTimer -= dt;
+                    if (t.empSlowTimer > 0) {
+                        t.empSlowTimer = Math.max(0, t.empSlowTimer - dt);
+                    }
+                    const fireDt = t.empSlowTimer > 0 ? dt * 0.45 : dt;
+                    t.spinVel = t.isGatling ? (t.empSlowTimer > 0 ? 14 : 32) : 0;
+                    t.fireTimer -= fireDt;
                     if (t.fireTimer <= 0 && Math.abs(diff) < 0.45) {
                         t.fireTimer = t.fireInterval;
                         t.recoilOffset = t.isGatling ? 0.08 : 0.14;

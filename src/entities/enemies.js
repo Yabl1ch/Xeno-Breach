@@ -108,9 +108,11 @@
             const hpScale = 1 + w7 * 0.14 + Math.pow(w7, 1.35) * 0.035;
             const hp = Math.round((base.hpBase + waveNum * base.hpPerWave) * hpScale);
             const speed = base.speed + Math.min(waveNum * 0.25, base.speedMaxBonus) + Math.min(2.4, w7 * 0.18);
-            const dmgScale = 1 + Math.max(0, waveNum - 1) * 0.10 + w7 * 0.12 + Math.pow(w7, 1.2) * 0.03;
+            const earlyDmg = Math.min(waveNum - 1, 5) * 0.075;
+            const lateDmg = w7 > 0 ? (w7 * 0.115 + Math.pow(w7, 1.2) * 0.028) : 0;
+            const dmgScale = Math.min(4.8, 1 + Math.max(0, earlyDmg) + lateDmg);
             const scaledDamage = Math.round(base.damage * dmgScale);
-            const cdMult = Math.max(0.62, 1 - w7 * 0.025);
+            const cdMult = Math.max(0.60, 1 - w7 * 0.025);
 
             const group = new THREE.Group();
             const hipPivot = new THREE.Group();
@@ -121,7 +123,9 @@
                 roughness: 0.34,
                 metalness: 0.58,
                 emissive: base.bodyColor,
-                emissiveIntensity: 0.16
+                emissiveIntensity: 0.16,
+                transparent: Boolean(base.isCloaker),
+                opacity: 1.0
             });
             const armorMat = this._getMat('armor_' + base.armorColor, () => new THREE.MeshStandardMaterial({
                 color: base.armorColor,
@@ -179,7 +183,7 @@
             torsoPivot.add(abdomen);
 
             // Layered Industrial Carapace Chassis + Reactive Armor Plates
-            const isHeavyFrame = (type === 'brute' || type === 'overlord' || type === 'heavy_gunner' || type === 'dreadnought' || type === 'siege_ram' || type === 'plasma_mortar');
+            const isHeavyFrame = (type === 'brute' || type === 'overlord' || type === 'heavy_gunner' || type === 'dreadnought' || type === 'siege_ram' || type === 'plasma_mortar' || type === 'titan_shield' || type === 'apex_juggernaut');
             const isShieldFrame = Boolean(base.hasFrontShield);
             const chestKey = isHeavyFrame ? 'heavy' : (isShieldFrame ? 'shield' : 'std');
             const chestW = isHeavyFrame ? 1.18 : (isShieldFrame ? 0.92 : 0.72);
@@ -279,7 +283,7 @@
                 torsoPivot.add(hopper, belt);
             }
 
-            if (base.isCryoUnit || base.isPyroUnit) {
+            if (base.isCryoUnit || base.isPyroUnit || base.isAcidUnit) {
                 const tankGeo = this._getGeo('elemTank', () => new THREE.CylinderGeometry(0.11, 0.11, 0.62, 8));
                 const capGeo = this._getGeo('elemCap', () => new THREE.SphereGeometry(0.11, 8, 6));
                 [-0.20, 0.20].forEach(tx => {
@@ -291,7 +295,7 @@
                 });
             }
 
-            if (type === 'turret_killer') {
+            if (type === 'turret_killer' || base.isEmpDisruptor) {
                 const pylonGeo = this._getGeo('empPylon', () => new THREE.CylinderGeometry(0.06, 0.09, 0.65, 8));
                 [-0.36, 0.36].forEach(px => {
                     const pylon = new THREE.Mesh(pylonGeo, eyeMat);
@@ -299,6 +303,46 @@
                     pylon.rotation.z = px < 0 ? 0.25 : -0.25;
                     torsoPivot.add(pylon);
                 });
+            }
+
+            let gravRing = null;
+            if (base.isGravityUnit) {
+                gravRing = new THREE.Mesh(this._getGeo('gravRing', () => new THREE.TorusGeometry(0.68, 0.045, 6, 20)), eyeMat);
+                gravRing.rotation.x = Math.PI / 2.2;
+                gravRing.position.set(0, 0.62, 0);
+                torsoPivot.add(gravRing);
+            }
+
+            let medicHalo = null;
+            if (base.isMedic) {
+                const crossA = new THREE.Mesh(this._getGeo('medCrossA', () => new THREE.BoxGeometry(0.42, 0.12, 0.14)), eyeMat);
+                const crossB = new THREE.Mesh(this._getGeo('medCrossB', () => new THREE.BoxGeometry(0.12, 0.42, 0.14)), eyeMat);
+                crossA.position.set(0, 1.08, -0.24);
+                crossB.position.set(0, 1.08, -0.24);
+                medicHalo = new THREE.Mesh(this._getGeo('medHalo', () => new THREE.TorusGeometry(0.44, 0.035, 6, 18)), eyeMat);
+                medicHalo.rotation.x = Math.PI / 2;
+                medicHalo.position.set(0, 0.12, 0);
+                torsoPivot.add(crossA, crossB);
+                group.add(medicHalo);
+            }
+
+            if (base.isRocketUnit) {
+                const podBox = new THREE.Mesh(this._getGeo('rocketPod', () => new THREE.BoxGeometry(0.42, 0.36, 0.56)), armorTrimMat);
+                podBox.position.set(-0.56, 1.02, -0.04);
+                const tipEye = new THREE.Mesh(this._getGeo('rocketPodTip', () => new THREE.BoxGeometry(0.36, 0.28, 0.08)), eyeMat);
+                tipEye.position.set(-0.56, 1.02, 0.25);
+                torsoPivot.add(podBox, tipEye);
+            }
+
+            let shieldAuraRing = null;
+            if (base.isShieldProjector) {
+                shieldAuraRing = new THREE.Mesh(
+                    this._getGeo('projAuraRing', () => new THREE.TorusGeometry(2.6, 0.055, 6, 28)),
+                    this._getMat('projAuraMat', () => new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.48 }))
+                );
+                shieldAuraRing.rotation.x = Math.PI / 2;
+                shieldAuraRing.position.y = 0.22;
+                group.add(shieldAuraRing);
             }
 
             let bombCore = null;
@@ -359,8 +403,8 @@
             shPistonR.rotation.z = 0.35;
             torsoPivot.add(shL, shR, shTrimL, shTrimR, shPistonL, shPistonR);
 
-            // Boss shoulder rail-cannons (Overlord & Dreadnought!)
-            if (type === 'overlord' || type === 'dreadnought') {
+            // Boss shoulder rail-cannons (Overlord, Dreadnought & Apex Juggernaut!)
+            if (base.isBoss) {
                 const cannonGeo = this._getGeo('bossCannon', () => new THREE.CylinderGeometry(0.12, 0.14, 0.85, 8));
                 const tipGeo = this._getGeo('bossCannonTip', () => new THREE.SphereGeometry(0.11, 8, 8));
                 [-shX, shX].forEach(sx => {
@@ -498,7 +542,7 @@
 
                 if ((side === 1 && base.isGunner && !base.isPyroUnit) || (side === -1 && base.isHeavyGunner)) {
                     buildGatlingMount(armPivot, side);
-                } else if (side === 1 && (type === 'spitter' || base.isSniper || base.isCryoUnit || base.isPyroUnit)) {
+                } else if (side === 1 && (type === 'spitter' || base.isSniper || base.isCryoUnit || base.isPyroUnit || base.isAcidUnit || base.isEmpDisruptor || base.isGravityUnit || base.isMedic || base.isRocketUnit)) {
                     const barrelLen = base.isRailEnforcer ? 1.45 : (base.isSniper ? 1.25 : 0.88);
                     const gun = new THREE.Mesh(this._getGeo('armGun_' + barrelLen, () => new THREE.BoxGeometry(0.14, 0.16, barrelLen)), armorMat);
                     gun.position.set(0, -0.66, 0.54);
@@ -687,6 +731,9 @@
                 sawL,
                 sawR,
                 bombCore,
+                gravRing,
+                medicHalo,
+                shieldAuraRing,
                 laserLine,
                 laserArr,
                 laserPosAttr,
@@ -741,7 +788,19 @@
                 _cachedBlockingStruct: null,
                 _turretScanTimer: 0,
                 _cachedTurret: null,
-                _animLodTick: 0
+                _animLodTick: 0,
+                _lastProgX: sx,
+                _lastProgZ: sz,
+                _progTimer: 0.25,
+                _stuckStrikes: 0,
+                _unstuckTimer: 0,
+                _unstuckDirX: 0,
+                _unstuckDirZ: 0,
+                _doorTimer: 0,
+                _turretIgnoreTimer: 0,
+                _medicTimer: 1.6 + Math.random() * 1.2,
+                _shieldedTimer: 0,
+                _revealTimer: 0
             };
 
             group.traverse(child => {
@@ -919,15 +978,21 @@
                 }
 
                 if (a.bossRing) a.bossRing.rotation.z += dt * 2.2;
+                if (a._shieldedTimer > 0) a._shieldedTimer = Math.max(0, a._shieldedTimer - dt);
+                if (a._revealTimer > 0) a._revealTimer = Math.max(0, a._revealTimer - dt);
+                if (a._turretIgnoreTimer > 0) a._turretIgnoreTimer = Math.max(0, a._turretIgnoreTimer - dt);
 
-                // 7. Movement & Role-Based Tactical AI (Turret Siege Priority + Zero Wall-Clipping + Craft-Wall Assault)
+                // Squad Support Abilities (Medic Repair Pulse & Shield Projector Aura)
+                this._updateSupportAbilities(a, pos, dt, combatCtx);
+
+                // 7. Movement & Role-Based Tactical AI (Turret Siege Priority + Multi-Whisker Anti-Stuck + Ramp Climbing)
                 const dmgTurretFn = combatCtx.onDamageTurret || (combatCtx.building ? (tr, d, att) => combatCtx.building.damageTurret(tr, d, att, combatCtx) : null);
                 const enemyHeight = 2.45 * a.baseScale;
                 let playerPos = realPlayerPos;
                 let playerVel = realPlayerVel;
                 let targetTurret = null;
                 const getTurretCoords = (t) => (t.pos || (t.group && t.group.position) || { x: t.x || 0, y: t.y || 0, z: t.z || 0 });
-                if (!a.exitingDoor && combatCtx.turrets && combatCtx.turrets.length > 0) {
+                if (!a.exitingDoor && a._turretIgnoreTimer <= 0 && combatCtx.turrets && combatCtx.turrets.length > 0) {
                     const maxTurretScan = a.cfg.turretAggroRange || 46;
                     if (a.aggroTurret && a.aggroTurret.hp > 0 && combatCtx.turrets.includes(a.aggroTurret)) {
                         const tp = getTurretCoords(a.aggroTurret);
@@ -944,7 +1009,7 @@
                             a._cachedTurret = null;
                             const dReal = Math.hypot(realPlayerPos.x - pos.x, realPlayerPos.z - pos.z);
                             let bestDist = Infinity;
-                            // Dedicated Saboteurs, Sappers & Machine-Gunners actively hunt turrets regardless of nearby player!
+                            // Dedicated Saboteurs, Sappers, EMP Disruptors & Machine-Gunners actively hunt turrets!
                             const prioDist = a.cfg.isTurretHunter
                                 ? maxTurretScan
                                 : (a.cfg.isGunner || a.cfg.isRailEnforcer || a.cfg.isPyroUnit
@@ -975,11 +1040,20 @@
                 const distToPlayer = toPlayer.length();
                 if (distToPlayer > 0.01) toPlayer.divideScalar(distToPlayer);
 
+                // Adaptive Stealth Cloak for Stalker Bots
+                if (a.cfg.isCloaker) {
+                    const reveal = distToPlayer < 12.5 || a._revealTimer > 0 || a.hitFlash > 0 || a.attackWindup > 0;
+                    const wantOp = reveal ? 1.0 : 0.22;
+                    a.skinMat.opacity += (wantOp - a.skinMat.opacity) * Math.min(1, rawDt * 8);
+                }
+
                 const moveDir = this._vMove.set(0, 0, 0);
                 let moving = false;
+                let wantsMove = false;
                 const effSpeed = a.speed * slowMult;
 
                 if (a.exitingDoor) {
+                    a._doorTimer += dt;
                     a.exitingDoor.openTimer = Math.max(a.exitingDoor.openTimer, 1.0);
                     const exitTargetX = a.exitingDoor.x + a.flankSign * 1.4;
                     const exitTargetZ = a.exitingDoor.exitZ;
@@ -992,7 +1066,7 @@
                         moving = true;
                         a.group.rotation.y = Math.atan2(moveDir.x, moveDir.z);
                     }
-                    if (pos.z >= a.exitingDoor.exitZ - 0.5) {
+                    if (pos.z >= a.exitingDoor.exitZ - 0.5 || a._doorTimer > 2.8) {
                         a.exitingDoor = null;
                     }
                 } else {
@@ -1001,7 +1075,7 @@
                         a._losTimer = 0.09 + Math.random() * 0.04;
                         const muzzleY = pos.y + 1.65 * a.baseScale;
                         const targetY = playerPos.y + 1.35;
-                        a._cachedLOS = distToPlayer < 75 && this.map.hasLineOfSight(
+                        a._cachedLOS = distToPlayer < 78 && this.map.hasLineOfSight(
                             pos.x, muzzleY, pos.z,
                             playerPos.x, targetY, playerPos.z,
                             true
@@ -1010,7 +1084,7 @@
                     const hasLOS = a._cachedLOS;
 
                     const desiredDist = a.ranged
-                        ? (a.cfg.isSniper ? 38 : (a.cfg.isGrenadier ? 26 : 21))
+                        ? (a.cfg.isSniper ? 38 : (a.cfg.isGrenadier || a.cfg.isRocketUnit ? 27 : 21))
                         : (a.attackRange - 0.6);
 
                     // Check if a player-crafted fortification blocks immediate path forward (staggered)
@@ -1037,11 +1111,11 @@
                     const blockingStruct = a._cachedBlockingStruct;
 
                     // Evasive dodge when player aims straight at an agile/ranged bot!
-                    if (hasLOS && a.ranged && playerVel && combatCtx.cameraDir) {
-                        const fromPlayer = this._vTmp.set(pos.x - playerPos.x, 0, pos.z - playerPos.z).normalize();
-                        if (combatCtx.cameraDir.dot(fromPlayer) > 0.96 && a.strafeTimer > 0.3) {
-                            a.strafeTimer = 0.25;
-                        }
+                    const isAimedAt = playerVel && combatCtx.cameraDir
+                        ? combatCtx.cameraDir.dot(this._vTmp.set(pos.x - playerPos.x, 0, pos.z - playerPos.z).normalize()) > 0.94
+                        : false;
+                    if (hasLOS && a.ranged && isAimedAt && a.strafeTimer > 0.3) {
+                        a.strafeTimer = 0.22;
                     }
 
                     if (a.meleeChargeWindup > 0) {
@@ -1068,26 +1142,36 @@
                             a.attackWindup = 0.28;
                             combatCtx.onDamageStructure(blockingStruct, a.damage * 1.45, a);
                         }
-                    } else if (distToPlayer > desiredDist || !hasLOS) {
-                        if (!hasLOS && !targetTurret && this.map.sampleFlowDirection(pos.x, pos.z, flowVec)) {
-                            moveDir.copy(flowVec);
-                            // Add mild corner-peek lateral bias if stuck close to wall
-                            moveDir.x += -flowVec.z * a.strafeSign * 0.22;
-                            moveDir.z += flowVec.x * a.strafeSign * 0.22;
-                            moveDir.normalize();
-                        } else {
-                            moveDir.copy(toPlayer);
-                            if (!a.ranged && distToPlayer > 6.0 && distToPlayer < 35.0) {
-                                const perpX = -toPlayer.z * a.flankSign;
-                                const perpZ = toPlayer.x * a.flankSign;
-                                moveDir.x += perpX * (a.cfg.role === 'tank' ? 0.16 : 0.44);
-                                moveDir.z += perpZ * (a.cfg.role === 'tank' ? 0.16 : 0.44);
-                                moveDir.normalize();
-                            }
-                        }
+                    } else if (a._unstuckTimer > 0) {
+                        // Active anti-stuck radial escape burst toward clearest open lane!
+                        a._unstuckTimer -= dt;
+                        moveDir.set(a._unstuckDirX, 0, a._unstuckDirZ);
                         pos.x += moveDir.x * effSpeed * dt;
                         pos.z += moveDir.z * effSpeed * dt;
                         moving = true;
+                        wantsMove = true;
+                    } else if (distToPlayer > desiredDist || !hasLOS) {
+                        if (!hasLOS && !targetTurret && this.map.sampleFlowDirection(pos.x, pos.z, flowVec)) {
+                            moveDir.copy(flowVec);
+                            moveDir.x += -flowVec.z * a.strafeSign * 0.16;
+                            moveDir.z += flowVec.x * a.strafeSign * 0.16;
+                            moveDir.normalize();
+                        } else {
+                            moveDir.copy(toPlayer);
+                            if (!a.ranged && distToPlayer > 5.0 && distToPlayer < 36.0) {
+                                const weaveWeight = isAimedAt ? 0.72 : (a.cfg.role === 'tank' ? 0.18 : 0.48);
+                                const perpX = -toPlayer.z * a.flankSign;
+                                const perpZ = toPlayer.x * a.flankSign;
+                                moveDir.x += perpX * weaveWeight;
+                                moveDir.z += perpZ * weaveWeight;
+                                moveDir.normalize();
+                            }
+                        }
+                        this._steerAroundObstacles(a, pos, moveDir, rawDt);
+                        pos.x += moveDir.x * effSpeed * dt;
+                        pos.z += moveDir.z * effSpeed * dt;
+                        moving = true;
+                        wantsMove = true;
                     } else if (a.ranged && !a.sniperAimTimer) {
                         a.strafeTimer -= dt;
                         if (a.strafeTimer <= 0) {
@@ -1098,34 +1182,57 @@
                         const perpZ = toPlayer.x * a.strafeSign;
                         moveDir.set(perpX, 0, perpZ);
                         if (distToPlayer < 13.5) {
-                            moveDir.x -= toPlayer.x * 0.72;
-                            moveDir.z -= toPlayer.z * 0.72;
+                            // Only backpedal if space behind isn't blocked by a wall!
+                            const backProbeDist = a.radius + 2.0;
+                            const backBlocked = this.map.segmentHitsObstacle(
+                                pos.x, pos.y + 0.85, pos.z,
+                                pos.x - toPlayer.x * backProbeDist, pos.y + 0.85, pos.z - toPlayer.z * backProbeDist,
+                                { checkEnemyBlock: true, earlyExit: true }
+                            ).hit;
+                            if (!backBlocked) {
+                                moveDir.x -= toPlayer.x * 0.72;
+                                moveDir.z -= toPlayer.z * 0.72;
+                            }
                         }
                         moveDir.normalize();
+                        this._steerAroundObstacles(a, pos, moveDir, rawDt);
                         pos.x += moveDir.x * effSpeed * 0.82 * dt;
                         pos.z += moveDir.z * effSpeed * 0.82 * dt;
                         moving = true;
+                        wantsMove = true;
                     }
 
-                    // Leaper Jump
-                    if (a.cfg.canLeap && !a.inAir && hasLOS && distToPlayer > 8.5 && distToPlayer < 24.0) {
+                    // Anti-Stuck Progress Monitor (prevents ever wedging on corners/pillars/ramps)
+                    this._updateStuckRecovery(a, pos, effSpeed, dt, wantsMove, targetTurret, moveDir);
+
+                    // Leaper / Phantom Jump (over open ground OR vaulting low walls!)
+                    if (a.cfg.canLeap && !a.inAir && hasLOS && distToPlayer > 7.5 && distToPlayer < 24.0) {
                         a.leapCooldown -= dt;
                         if (a.leapCooldown <= 0) {
-                            a.leapCooldown = 4.0 + Math.random() * 2.0;
+                            a.leapCooldown = 3.8 + Math.random() * 1.8;
                             a.inAir = true;
-                            a.leapVy = 12.2;
+                            a.leapVy = 12.4;
                         }
                     }
 
                     if (a.inAir) {
                         a.leapVy -= 25.0 * dt;
                         pos.y += a.leapVy * dt;
-                        pos.x += toPlayer.x * effSpeed * 1.4 * dt;
-                        pos.z += toPlayer.z * effSpeed * 1.4 * dt;
-                        if (pos.y <= 0) {
-                            pos.y = 0;
+                        pos.x += toPlayer.x * effSpeed * 1.35 * dt;
+                        pos.z += toPlayer.z * effSpeed * 1.35 * dt;
+                        const landFloorY = this.map.getFloorHeightAt(pos.x, pos.z, pos.y);
+                        if (pos.y <= landFloorY) {
+                            pos.y = landFloorY;
                             a.inAir = false;
                             a.leapVy = 0;
+                        }
+                    } else if (typeof this.map.getFloorHeightAt === 'function' && (((a._floorTick = ((a._floorTick || 0) + 1) & 1) === 0) || pos.y > 0.05)) {
+                        // Smooth Ramp & Bridge Climbing so robots chase up 2nd/3rd tiers & player ramps!
+                        const floorY = this.map.getFloorHeightAt(pos.x, pos.z, pos.y + 0.45);
+                        if (floorY > pos.y) {
+                            pos.y = Math.min(floorY, pos.y + dt * 9.5);
+                        } else if (floorY < pos.y) {
+                            pos.y = Math.max(floorY, pos.y - dt * 16.0);
                         }
                     }
 
@@ -1166,18 +1273,18 @@
                         } else {
                             a.burstTimer -= dt;
                             if (a.burstTimer <= 0) {
-                                this._fireEnemyProjectile(a, playerPos, playerVel, a.cfg.isPyroUnit ? 'pyro' : 'mg');
+                                const bKind = a.cfg.isLaserSweeper ? 'laser' : (a.cfg.isPyroUnit ? 'pyro' : 'mg');
+                                this._fireEnemyProjectile(a, playerPos, playerVel, bKind);
                                 a.burstLeft--;
                                 a.burstTimer = a.cfg.mgBurstInterval || 0.1;
                                 a.attackWindup = 0.12;
                                 if (a.burstLeft <= 0) {
-                                    a.attackCooldown = a.cfg.mgCooldown || 1.65;
+                                    a.attackCooldown = (a.cfg.mgCooldown || 1.65) * (a.cdMult || 1);
                                 }
                             }
                         }
                     } else if (a.cfg.isSniper && a.sniperAimTimer > 0) {
                         if (!hasLOS) {
-                            // Player stepped behind cover: break sniper lock immediately!
                             a.sniperAimTimer = 0;
                             if (a.laserLine) a.laserLine.visible = false;
                         } else {
@@ -1194,13 +1301,19 @@
                             }
                             if (a.sniperAimTimer <= 0) {
                                 if (a.laserLine) a.laserLine.visible = false;
-                                this._fireEnemyProjectile(a, playerPos, playerVel, a.cfg.isRailEnforcer ? 'rail' : 'sniper');
-                                a.attackCooldown = a.cfg.isRailEnforcer ? 2.1 : 2.6;
-                                a.attackWindup = 0.25;
+                                if (a.cfg.isLaserSweeper) {
+                                    a.burstLeft = 3;
+                                    a.burstTimer = 0;
+                                    a.cfg.mgBurstInterval = 0.11;
+                                    a.cfg.mgCooldown = 2.0;
+                                } else {
+                                    this._fireEnemyProjectile(a, playerPos, playerVel, a.cfg.isRailEnforcer ? 'rail' : 'sniper');
+                                    a.attackCooldown = (a.cfg.isRailEnforcer ? 2.1 : 2.6) * (a.cdMult || 1);
+                                    a.attackWindup = 0.25;
+                                }
                             }
                         }
                     } else if (a.cfg.isSapper && (blockingStruct || (distToPlayer <= 3.9 && Math.abs(playerPos.y - pos.y) < 4.4 && hasLOS))) {
-                        // Sapper bomb-bot self-detonates violently against turrets, walls, and player!
                         spawnShockwave(this._vTmp.set(pos.x, pos.y + 0.6, pos.z), 5.8, 0xf43f5e, 0.36);
                         spawnParticles(this._vTmp.set(pos.x, pos.y + 0.8, pos.z), 0xf97316, 18, 11);
                         if (this.sound.playExplosion) this.sound.playExplosion();
@@ -1230,29 +1343,30 @@
                             const reach = a.attackRange + (targetTurret ? 1.35 : 0);
                             const yTol = targetTurret ? 4.4 : 3.0;
                             if (distToPlayer <= reach && Math.abs(playerPos.y - pos.y) < yTol && hasLOS) {
+                                a._revealTimer = 1.4;
                                 if (a.cfg.hasGroundSlam) {
                                     a.meleeChargeWindup = 0.36;
                                 } else {
                                     if (targetTurret && dmgTurretFn) {
                                         dmgTurretFn(targetTurret, a.damage * (a.cfg.turretDmgMult || 1.45), a);
-                                        if (a.cfg.isTurretHunter) {
+                                        if (a.cfg.isTurretHunter || a.cfg.isShockUnit) {
                                             spawnShockwave(this._vTmp.set(pos.x, pos.y + 1.0, pos.z), 4.6, 0x22d3ee, 0.24);
                                         }
                                     } else if (!targetTurret) {
-                                        onDamagePlayer(a.damage, pos);
+                                        onDamagePlayer(a.damage, pos, a.cfg.isShockUnit ? { empDrain: 4 } : null);
                                     }
                                     a.attackCooldown = (a.type === 'shieldbearer' ? 1.2 : (a.cfg.isBerserker ? 0.65 : 0.92)) * (a.cdMult || 1);
                                     a.attackWindup = 0.28;
                                 }
                             }
                         } else if (a.cfg.isSniper && hasLOS && distToPlayer <= a.attackRange) {
-                            a.sniperAimTimer = (a.cfg.isRailEnforcer ? 0.65 : 0.85) * (a.cdMult || 1);
+                            a.sniperAimTimer = (a.cfg.isRailEnforcer || a.cfg.isLaserSweeper ? 0.65 : 0.85) * (a.cdMult || 1);
                         } else if ((a.cfg.isGunner || a.cfg.isPyroUnit) && hasLOS && distToPlayer <= a.attackRange) {
                             if (a.cfg.isBoss && distToPlayer <= 6.2) {
                                 a.meleeChargeWindup = 0.36;
-                            } else if (a.type === 'dreadnought' && distToPlayer > 9.0 && Math.random() < 0.28) {
+                            } else if ((a.type === 'dreadnought' || a.type === 'apex_juggernaut') && distToPlayer > 9.0 && Math.random() < 0.30) {
                                 this._fireEnemyProjectile(a, playerPos, playerVel, 'grenade');
-                                a.attackCooldown = 1.8 * (a.cdMult || 1);
+                                a.attackCooldown = 1.7 * (a.cdMult || 1);
                                 a.attackWindup = 0.28;
                             } else {
                                 a.burstLeft = a.cfg.mgBurstCount || 5;
@@ -1265,12 +1379,20 @@
                             }
                             a.attackCooldown = 2.65 * (a.cdMult || 1);
                             a.attackWindup = 0.3;
-                        } else if (distToPlayer <= a.attackRange) {
-                            if (a.cfg.isBoss && distToPlayer <= 5.5 && hasLOS) {
+                        } else if (a.cfg.isRocketUnit && distToPlayer <= a.attackRange && hasLOS) {
+                            this._fireEnemyProjectile(a, playerPos, playerVel, 'rocket');
+                            a.attackCooldown = 2.15 * (a.cdMult || 1);
+                            a.attackWindup = 0.3;
+                        } else if (distToPlayer <= a.attackRange && hasLOS) {
+                            if (a.cfg.isBoss && distToPlayer <= 5.5) {
                                 a.meleeChargeWindup = 0.36;
-                            } else if (hasLOS) {
-                                this._fireEnemyProjectile(a, playerPos, playerVel, a.cfg.isCryoUnit ? 'cryo' : 'plasma');
-                                a.attackCooldown = (a.cfg.isBoss ? 1.45 : 1.75) * (a.cdMult || 1);
+                            } else {
+                                const projKind = a.cfg.isCryoUnit ? 'cryo'
+                                    : (a.cfg.isEmpDisruptor ? 'emp'
+                                        : (a.cfg.isGravityUnit ? 'gravity'
+                                            : (a.cfg.isAcidUnit ? 'acid' : 'plasma')));
+                                this._fireEnemyProjectile(a, playerPos, playerVel, projKind);
+                                a.attackCooldown = (a.cfg.isBoss ? 1.45 : (a.cfg.isMedic ? 2.1 : 1.7)) * (a.cdMult || 1);
                                 a.attackWindup = 0.25;
                             }
                         }
@@ -1278,6 +1400,148 @@
                 }
 
                 this._animateAlien(a, dt, moving, slowMult, distToPlayer);
+            }
+        }
+
+        _updateSupportAbilities(a, pos, dt, combatCtx) {
+            if (a.cfg.isShieldProjector) {
+                a._auraTimer = (a._auraTimer || 0) - dt;
+                if (a._auraTimer <= 0) {
+                    a._auraTimer = 0.18;
+                    for (let j = 0; j < this.aliens.length; j++) {
+                        const other = this.aliens[j];
+                        if (other === a || other.dying) continue;
+                        const op = other.group.position;
+                        if (Math.hypot(op.x - pos.x, op.z - pos.z) <= 8.5) {
+                            other._shieldedTimer = Math.max(other._shieldedTimer || 0, 0.45);
+                        }
+                    }
+                }
+            }
+            if (a.cfg.isMedic) {
+                a._medicTimer -= dt;
+                if (a._medicTimer <= 0) {
+                    a._medicTimer = 2.6 * (a.cdMult || 1);
+                    let healed = 0;
+                    for (let j = 0; j < this.aliens.length && healed < 3; j++) {
+                        const other = this.aliens[j];
+                        if (other === a || other.dying || other.hp >= other.maxHp) continue;
+                        const op = other.group.position;
+                        if (Math.hypot(op.x - pos.x, op.z - pos.z) <= 14.5) {
+                            other.hp = Math.min(other.maxHp, other.hp + Math.round(other.maxHp * 0.14));
+                            healed++;
+                            if (combatCtx.spawnParticles) {
+                                combatCtx.spawnParticles(this._vTmp.set(op.x, op.y + 1.4, op.z), 0x4ade80, 5, 5);
+                            }
+                        }
+                    }
+                    if (healed > 0 && combatCtx.spawnShockwave) {
+                        combatCtx.spawnShockwave(this._vTmp.set(pos.x, pos.y + 0.5, pos.z), 7.5, 0x4ade80, 0.28);
+                    }
+                }
+            }
+        }
+
+        _steerAroundObstacles(a, pos, moveDir, rawDt) {
+            if (a._steerHoldTimer > 0) {
+                a._steerHoldTimer -= rawDt || 0.016;
+                moveDir.set(a._steerDirX, 0, a._steerDirZ);
+                return;
+            }
+            a._steerTimer = (a._steerTimer || 0) - (rawDt || 0.016);
+            if (a._steerTimer > 0) return;
+            a._steerTimer = 0.09 + Math.random() * 0.04;
+
+            const probeY = pos.y + 0.72;
+            const probeDist = a.radius + 1.55;
+            const fwdProbe = this.map.segmentHitsObstacle(
+                pos.x, probeY, pos.z,
+                pos.x + moveDir.x * probeDist, probeY, pos.z + moveDir.z * probeDist,
+                { checkEnemyBlock: true, expand: 0.15 }
+            );
+            if (!fwdProbe.hit) return;
+            if (fwdProbe.box && fwdProbe.box.structureRef) return;
+
+            if (a.cfg.canLeap && !a.inAir && a.leapCooldown <= 0 && fwdProbe.box && fwdProbe.box.maxY <= pos.y + 2.35) {
+                a.inAir = true;
+                a.leapVy = 12.0;
+                a.leapCooldown = 3.5;
+                return;
+            }
+
+            const baseAng = Math.atan2(moveDir.x, moveDir.z);
+            const s = a.flankSign || 1;
+            const offsets = [0.68 * s, -0.68 * s, 1.28 * s, -1.28 * s, 1.92 * s, -1.92 * s];
+            for (let k = 0; k < offsets.length; k++) {
+                const ang = baseAng + offsets[k];
+                const tx = Math.sin(ang);
+                const tz = Math.cos(ang);
+                const hit = this.map.segmentHitsObstacle(
+                    pos.x, probeY, pos.z,
+                    pos.x + tx * (probeDist + 0.4), probeY, pos.z + tz * (probeDist + 0.4),
+                    { checkEnemyBlock: true, expand: 0.12, earlyExit: true }
+                ).hit;
+                if (!hit) {
+                    a._steerDirX = tx;
+                    a._steerDirZ = tz;
+                    a._steerHoldTimer = 0.22;
+                    moveDir.set(tx, 0, tz);
+                    return;
+                }
+            }
+        }
+
+        _updateStuckRecovery(a, pos, effSpeed, dt, wantsMove, targetTurret, fallbackDir) {
+            if (!wantsMove || a.inAir || effSpeed < 0.5) {
+                a._progTimer = 0.26;
+                a._lastProgX = pos.x;
+                a._lastProgZ = pos.z;
+                return;
+            }
+            a._progTimer -= dt;
+            if (a._progTimer > 0) return;
+            a._progTimer = 0.26;
+            const moved = Math.hypot(pos.x - a._lastProgX, pos.z - a._lastProgZ);
+            a._lastProgX = pos.x;
+            a._lastProgZ = pos.z;
+
+            if (moved < Math.max(0.24, effSpeed * 0.08)) {
+                a._stuckStrikes++;
+                if (a._stuckStrikes >= 2) {
+                    a.flankSign *= -1;
+                    a.strafeSign *= -1;
+                    const baseAng = Math.atan2(fallbackDir.x || 0, fallbackDir.z || 1);
+                    const s = a.flankSign;
+                    const probeY = pos.y + 0.72;
+                    const scan = [1.05 * s, -1.05 * s, 1.85 * s, -1.85 * s, 2.7 * s];
+                    let escX = -fallbackDir.z * s;
+                    let escZ = fallbackDir.x * s;
+                    for (let k = 0; k < scan.length; k++) {
+                        const ang = baseAng + scan[k];
+                        const tx = Math.sin(ang);
+                        const tz = Math.cos(ang);
+                        if (!this.map.segmentHitsObstacle(pos.x, probeY, pos.z, pos.x + tx * (a.radius + 3.0), probeY, pos.z + tz * (a.radius + 3.0), { checkEnemyBlock: true, earlyExit: true }).hit) {
+                            escX = tx;
+                            escZ = tz;
+                            break;
+                        }
+                    }
+                    a._unstuckDirX = escX;
+                    a._unstuckDirZ = escZ;
+                    a._unstuckTimer = 0.85;
+                    if (a.cfg.canLeap && !a.inAir && a.leapCooldown <= 0) {
+                        a.inAir = true;
+                        a.leapVy = 12.2;
+                        a.leapCooldown = 3.2;
+                    }
+                    if (a._stuckStrikes >= 4 && targetTurret) {
+                        a._turretIgnoreTimer = 3.2;
+                        a.aggroTurret = null;
+                        a._cachedTurret = null;
+                    }
+                }
+            } else {
+                a._stuckStrikes = 0;
             }
         }
 
@@ -1385,6 +1649,9 @@
             if (a.sawL) a.sawL.rotation.x += dt * 24.0;
             if (a.sawR) a.sawR.rotation.x += dt * 24.0;
             if (a.bombCore) a.bombCore.scale.setScalar(0.88 + Math.sin(a.walkPhase * 1.8) * 0.24);
+            if (a.gravRing) a.gravRing.rotation.z += dt * 4.5;
+            if (a.medicHalo) a.medicHalo.rotation.z -= dt * 3.2;
+            if (a.shieldAuraRing) a.shieldAuraRing.rotation.z += dt * 1.8;
         }
 
         _ensureCollisionGrid() {
@@ -1563,10 +1830,21 @@
             const isSniper = (kind === 'sniper');
             const isPyro = (kind === 'pyro');
             const isCryo = (kind === 'cryo');
+            const isEmp = (kind === 'emp');
+            const isGravity = (kind === 'gravity');
+            const isRocket = (kind === 'rocket');
+            const isAcid = (kind === 'acid');
+            const isLaser = (kind === 'laser');
 
-            const speed = isRail ? 64 : (isSniper ? 52 : (isMG ? 39 : (isCryo ? 28 : (isPyro ? 27 : (alien.cfg.isBoss ? 27 : 22)))));
+            const speed = isRail ? 64
+                : (isSniper || isLaser ? 52
+                    : (isMG ? 39
+                        : (isEmp ? 36
+                            : (isCryo || isAcid ? 29
+                                : (isGravity || isRocket ? 27
+                                    : (isPyro ? 27 : (alien.cfg.isBoss ? 27 : 22)))))));
             const dist = origin.distanceTo(playerPos);
-            const leadTime = (isRail || isSniper) ? 0.12 : (isMG ? Math.min(0.32, (dist / speed) * 0.45) : Math.min(0.65, (dist / speed) * 0.55));
+            const leadTime = (isRail || isSniper || isLaser) ? 0.12 : (isMG ? Math.min(0.32, (dist / speed) * 0.45) : Math.min(0.65, (dist / speed) * 0.55));
             const aimTarget = this._vTarget.set(
                 playerPos.x + playerVel.x * leadTime,
                 playerPos.y + 1.35,
@@ -1574,17 +1852,27 @@
             );
             const baseDir = aimTarget.sub(origin).normalize();
 
-            const volleyCount = (alien.cfg.isBoss && !isMG) ? 3 : 1;
-            const color = isRail ? 0x38bdf8 : (isSniper ? 0xf43f5e : (isPyro ? 0xf97316 : (isCryo ? 0x67e8f9 : (isMG ? (alien.type === 'aegis_commander' ? 0x34d399 : 0xfbbf24) : (alien.cfg.isBoss ? 0xfacc15 : 0x4ade80)))));
-            const radius = isMG ? 0.16 : (isRail ? 0.22 : (isSniper ? 0.24 : (isPyro || isCryo ? 0.25 : (alien.cfg.isBoss ? 0.42 : 0.22))));
+            const volleyCount = (alien.cfg.isBoss && !isMG) ? 3 : (isRocket ? 2 : 1);
+            const color = isRail ? 0x38bdf8
+                : (isSniper ? 0xf43f5e
+                    : (isLaser ? 0xfef08a
+                        : (isEmp ? 0x22d3ee
+                            : (isGravity ? 0x38bdf8
+                                : (isRocket ? 0xfb923c
+                                    : (isAcid ? 0x84cc16
+                                        : (isPyro ? 0xf97316
+                                            : (isCryo ? 0x67e8f9
+                                                : (isMG ? (alien.type === 'aegis_commander' ? 0x34d399 : 0xfbbf24)
+                                                    : (alien.cfg.isBoss ? 0xfacc15 : 0x4ade80))))))))));
+            const radius = isMG ? 0.16 : (isRail || isLaser ? 0.22 : (isSniper || isRocket ? 0.26 : (isPyro || isCryo || isAcid || isEmp || isGravity ? 0.25 : (alien.cfg.isBoss ? 0.42 : 0.22))));
             const poolKey = `${radius}_${color}`;
 
             for (let v = 0; v < volleyCount; v++) {
                 const dir = baseDir.clone();
                 if (volleyCount > 1) {
-                    const spread = (v - (volleyCount - 1) / 2) * 0.12;
+                    const spread = (v - (volleyCount - 1) / 2) * (isRocket ? 0.08 : 0.12);
                     dir.applyAxisAngle(this._yAxis, spread);
-                } else if (isMG || isPyro) {
+                } else if (isMG || isPyro || isAcid) {
                     const jitter = (Math.random() - 0.5) * (isPyro ? 0.08 : 0.055);
                     dir.applyAxisAngle(this._yAxis, jitter);
                     dir.y += (Math.random() - 0.5) * 0.03;
@@ -1602,10 +1890,15 @@
                     gravity: 0,
                     isGrenade: false,
                     isPyro,
+                    isAcid,
+                    isRocket,
+                    empSlowTurret: isEmp ? 2.2 : 0,
+                    empDrain: isEmp ? 5 : 0,
+                    gravityPull: isGravity ? 10.5 : 0,
                     cryoSlow: isCryo ? 1.35 : 0,
                     turretMult,
-                    damage: alien.damage,
-                    life: isMG ? 3.2 : 4.5,
+                    damage: isRocket ? Math.round(alien.damage * 0.65) : alien.damage,
+                    life: isMG || isLaser ? 3.2 : 4.5,
                     color,
                     reflected: false
                 });
