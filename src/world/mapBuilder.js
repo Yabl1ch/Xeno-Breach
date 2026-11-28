@@ -363,39 +363,48 @@
             });
 
             // =================================================================
-            // 2. CENTRAL 3-FLOOR REACTOR CITADEL & SKYBRIDGE (0m -> 4.0m -> 8.0m!)
+            // 2. CENTRAL 3-TIER REACTOR CITADEL & SKYBRIDGE (0m -> 4.0m -> 8.0m!)
             // =================================================================
-            const reactorBase = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 5.8, 2.0, 12), darkSteelMat);
-            reactorBase.position.set(0, 1.0, 0);
+            const reactorBase = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 6.2, 2.2, 12), darkSteelMat);
+            reactorBase.position.set(0, 1.1, 0);
             reactorBase.castShadow = true;
             reactorBase.receiveShadow = true;
             this.scene.add(reactorBase);
 
-            const reactorCore = new THREE.Mesh(new THREE.OctahedronGeometry(2.4, 0), new THREE.MeshBasicMaterial({ color: 0x4ade80 }));
+            const reactorCrown = new THREE.Mesh(new THREE.CylinderGeometry(5.2, 4.4, 1.2, 12), structMat);
+            reactorCrown.position.set(0, 10.2, 0);
+            this.scene.add(reactorCrown);
+
+            const reactorCore = new THREE.Mesh(new THREE.OctahedronGeometry(2.5, 0), new THREE.MeshBasicMaterial({ color: 0x4ade80 }));
             reactorCore.position.set(0, 5.8, 0);
             this.scene.add(reactorCore);
             this.decorSpinners.push(reactorCore);
 
-            const ring1 = new THREE.Mesh(new THREE.TorusGeometry(3.8, 0.18, 10, 36), new THREE.MeshBasicMaterial({ color: 0x34d399 }));
+            const ring1 = new THREE.Mesh(new THREE.TorusGeometry(3.9, 0.18, 10, 36), new THREE.MeshBasicMaterial({ color: 0x34d399 }));
             ring1.position.set(0, 5.8, 0);
             ring1.rotation.x = Math.PI / 3;
             this.scene.add(ring1);
             this.decorSpinners.push(ring1);
 
-            const ring2 = new THREE.Mesh(new THREE.TorusGeometry(4.7, 0.14, 10, 36), new THREE.MeshBasicMaterial({ color: 0xa7f3d0 }));
+            const ring2 = new THREE.Mesh(new THREE.TorusGeometry(4.9, 0.14, 10, 36), new THREE.MeshBasicMaterial({ color: 0xa7f3d0 }));
             ring2.position.set(0, 5.8, 0);
             ring2.rotation.y = Math.PI / 4;
             this.scene.add(ring2);
             this.decorSpinners.push(ring2);
 
             const beamCol = new THREE.Mesh(
-                new THREE.CylinderGeometry(0.65, 0.65, 26, 12),
-                new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.28 })
+                new THREE.CylinderGeometry(0.6, 0.9, 34, 12),
+                new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.22 })
             );
-            beamCol.position.set(0, 13, 0);
+            beamCol.position.set(0, 17, 0);
             this.scene.add(beamCol);
 
-            this.boxes.push({ minX: -4.8, maxX: 4.8, minY: 0, maxY: 10.0, minZ: -4.8, maxZ: 4.8, jumpable: false, navSolid: true });
+            // Diagonal Reactor Buttresses framing the core
+            [[-6.8, -6.8], [6.8, -6.8], [-6.8, 6.8], [6.8, 6.8]].forEach(([bx, bz]) => {
+                addBlock(bx, bz, 1.8, 8.6, 1.8, darkSteelMat, false, 0x34d399, true);
+            });
+
+            this.boxes.push({ minX: -4.8, maxX: 4.8, minY: 0, maxY: 10.8, minZ: -4.8, maxZ: 4.8, jumpable: false, navSolid: true });
 
             // 2nd Floor Reactor Catwalk Ring (y = 4.0m)
             const deck2Y = 4.0;
@@ -416,9 +425,11 @@
             addRamp(-32.5, 0, 7.0, 13.5, 0, deck2Y, 'E', 0x4ade80);
             addRamp( 32.5, 0, 7.0, 13.5, 0, deck2Y, 'W', 0x4ade80);
 
-            // Support Pillars under Reactor Deck Corners & Ground Cover
+            // Support Pillars + Elevated Sniper Crown Platforms at Citadel Corners (y = 8.4m)
             [[-22, -22], [22, -22], [-22, 22], [22, 22]].forEach(([px, pz]) => {
-                addBlock(px, pz, 3.2, 11.2, 3.2, structMat, false, 0x34d399, true);
+                addBlock(px, pz, 3.2, 8.0, 3.2, structMat, false, 0x34d399, true);
+                addBox(px, 8.2, pz, 9.2, 0.55, 9.2, bridgeMat, { jumpable: true, accent: 0x67e8f9, navSolid: false });
+                addBox(px, 9.0, pz + (pz < 0 ? -4.2 : 4.2), 6.2, 1.05, 0.65, bunkerMat, { jumpable: true, accent: 0x67e8f9, navSolid: false });
             });
             [[-12, -12], [12, -12], [-12, 12], [12, 12]].forEach(([cx, cz]) => {
                 addBlock(cx, cz, 3.6, 1.85, 3.6, crateMat, true, 0x4ade80, true);
@@ -428,26 +439,25 @@
             // 3RD FLOOR SKYBRIDGE & HIGH COMMAND OVERLOOKS (y = 8.0m!)
             // -----------------------------------------------------------------
             const deck3Y = 8.0;
-            // High East-West Skybridge spanning above Reactor North Wing (Z = -22, y = 8.0m)
             addBox(0, deck3Y - 0.3, -22, 92, 0.6, 6.4, bridgeMat, { jumpable: true, accent: 0x67e8f9, navSolid: false });
-            // Protective sniper cover parapets on 3rd floor Skybridge!
             addBox(-24, deck3Y + 0.55, -24.8, 9.0, 1.1, 0.7, bunkerMat, { jumpable: true, accent: 0x67e8f9, navSolid: false });
             addBox(  0, deck3Y + 0.55, -24.8, 9.0, 1.1, 0.7, bunkerMat, { jumpable: true, accent: 0x67e8f9, navSolid: false });
             addBox( 24, deck3Y + 0.55, -24.8, 9.0, 1.1, 0.7, bunkerMat, { jumpable: true, accent: 0x67e8f9, navSolid: false });
-            // 3rd Floor South Overlook Skybridge (Z = +22, y = 8.0m)
+
             addBox(0, deck3Y - 0.3, 22, 52, 0.6, 6.0, bridgeMat, { jumpable: true, accent: 0x67e8f9, navSolid: false });
             addBox(0, deck3Y + 0.55, 19.3, 12.0, 1.1, 0.7, bunkerMat, { jumpable: true, accent: 0x67e8f9, navSolid: false });
-            // Connecting 3rd floor side walkways (X = -22 and +22 at y = 8.0m)
             addBox(-22, deck3Y - 0.3, 0, 5.8, 0.6, 37.6, bridgeMat, { jumpable: true, accent: 0x67e8f9, navSolid: false });
             addBox( 22, deck3Y - 0.3, 0, 5.8, 0.6, 37.6, bridgeMat, { jumpable: true, accent: 0x67e8f9, navSolid: false });
 
-            // 2nd Floor -> 3rd Floor Ramps (connecting 4.0m decks smoothly up to 8.0m skybridge!)
-            addRamp(-54, -22, 6.2, 16, deck2Y, deck3Y, 'E', 0x67e8f9); // West 2nd->3rd
-            addRamp( 54, -22, 6.2, 16, deck2Y, deck3Y, 'W', 0x67e8f9); // East 2nd->3rd
-            // 2nd floor landing pads for those 3rd floor ramps (connecting X=-62..78 at y=4.0m)
+            // Central Crosswalk Bridge connecting 3rd floor walkways directly across North-South & West-East
+            addBox(0, deck3Y - 0.3, -11, 5.2, 0.55, 17, bridgeMat, { jumpable: true, accent: 0x34d399, navSolid: false });
+            addBox(0, deck3Y - 0.3,  11, 5.2, 0.55, 17, bridgeMat, { jumpable: true, accent: 0x34d399, navSolid: false });
+
+            // 2nd Floor -> 3rd Floor Ramps (4.0m -> 8.0m skybridge)
+            addRamp(-54, -22, 6.2, 16, deck2Y, deck3Y, 'E', 0x67e8f9);
+            addRamp( 54, -22, 6.2, 16, deck2Y, deck3Y, 'W', 0x67e8f9);
             addBox(-69, deck2Y - 0.3, -22, 16, 0.6, 7.0, bridgeMat, { jumpable: true, accent: 0x34d399, navSolid: false });
             addBox( 69, deck2Y - 0.3, -22, 16, 0.6, 7.0, bridgeMat, { jumpable: true, accent: 0x34d399, navSolid: false });
-            // North-to-South upper sniper ramp from South 2nd deck (y=4.0m -> 8.0m at X=-22/+22? Place at X=-32/+32 Z=22!)
             addRamp(-33, 22, 5.8, 15, deck2Y, deck3Y, 'E', 0x67e8f9);
             addRamp( 33, 22, 5.8, 15, deck2Y, deck3Y, 'W', 0x67e8f9);
             addBox(-44, deck2Y - 0.3, 22, 8.0, 0.6, 6.8, bridgeMat, { jumpable: true, accent: 0x4ade80, navSolid: false });
@@ -462,23 +472,37 @@
             this._buildPillbox( 36,  42, addBox, bunkerMat, darkSteelMat, 0x38bdf8);
 
             // =================================================================
-            // 4. NORTH OVERPASS, TRENCHES & WRECKED APCs (OPEN BHOP LANES PRESERVED!)
+            // 4. NORTH FORTRESS PROMENADE, OVERPASS & FLANK GUARD TOWERS
             // =================================================================
-            // Elevated North Overpass Bridge (Z = -50, Y = 4.0) with 2 ramps
             addBox(0, 3.7, -50, 76, 0.6, 6.5, bridgeMat, { jumpable: true, accent: 0x38bdf8, navSolid: false });
             addBox(-18, 4.55, -52.8, 10, 1.1, 0.7, bunkerMat, { jumpable: true, accent: 0x38bdf8, navSolid: false });
             addBox( 18, 4.55, -52.8, 10, 1.1, 0.7, bunkerMat, { jumpable: true, accent: 0x38bdf8, navSolid: false });
+            addBox(  0, 4.55, -52.8, 10, 1.1, 0.7, bunkerMat, { jumpable: true, accent: 0x38bdf8, navSolid: false });
             addRamp(-45.5, -50, 6.4, 15, 0, 4.0, 'E', 0x38bdf8);
             addRamp( 45.5, -50, 6.4, 15, 0, 4.0, 'W', 0x38bdf8);
             [-24, 0, 24].forEach(bx => {
                 addBlock(bx, -50, 2.2, 3.4, 2.2, darkSteelMat, false, 0x38bdf8, true);
             });
 
-            // Forward tactical low cover (leaving wide lanes around X=-38, X=0, X=+38 for BHop!)
+            // Twin North-West & North-East Elevated Flank Guard Towers (y = 4.6m)
+            [[-77, -75, 'E'], [77, -75, 'W']].forEach(([tx, tz, rDir]) => {
+                addBox(tx, 4.3, tz, 13, 0.6, 13, bridgeMat, { jumpable: true, accent: 0x38bdf8, navSolid: false });
+                addBlock(tx - 5.2, tz - 5.2, 1.8, 4.3, 1.8, darkSteelMat, false, null, true);
+                addBlock(tx + 5.2, tz - 5.2, 1.8, 4.3, 1.8, darkSteelMat, false, null, true);
+                addBlock(tx - 5.2, tz + 5.2, 1.8, 4.3, 1.8, darkSteelMat, false, null, true);
+                addBlock(tx + 5.2, tz + 5.2, 1.8, 4.3, 1.8, darkSteelMat, false, null, true);
+                addBox(tx, 5.2, tz + 5.8, 11.5, 1.2, 0.8, bunkerMat, { jumpable: true, accent: 0x38bdf8, navSolid: false });
+                const rampX = rDir === 'E' ? tx + 13.0 : tx - 13.0;
+                addRamp(rampX, tz, 5.8, 13, 0, 4.5, rDir === 'E' ? 'W' : 'E', 0x38bdf8);
+            });
+
+            // Forward tactical low cover & airlock blast deflectors (wide BHop lanes preserved!)
             addBlock(-19, -74, 7.0, 1.65, 2.2, crateMat, true, 0x4ade80, true);
             addBlock( 19, -74, 7.0, 1.65, 2.2, crateMat, true, 0x4ade80, true);
             addBlock(-57, -70, 7.2, 1.8, 2.2, crateMat, true, 0xf59e0b, true);
             addBlock( 57, -70, 7.2, 1.8, 2.2, crateMat, true, 0xf59e0b, true);
+            addBlock(-38, -81, 4.6, 1.6, 2.4, darkSteelMat, true, 0x38bdf8, true);
+            addBlock( 38, -81, 4.6, 1.6, 2.4, darkSteelMat, true, 0x38bdf8, true);
 
             // Wrecked Hover-APCs in wide side lanes
             this._buildArmoredAPC(-58, -38, 0.25, darkSteelMat, structMat);
@@ -492,7 +516,16 @@
             addBlock(-50,  12, 2.0, 7.8, 10, structMat, false, 0x22c55e, true);
             addBlock(-50,  34, 2.0, 7.8, 10, structMat, false, 0x22c55e, true);
 
-            // West Mezzanine (y = 4.0m) + 2nd Floor Cover + Ramp to North-South
+            // Overhead Bio-Lab Structural Conduit Ribs & Bridge (y = 7.6m)
+            [-24, 0, 24].forEach(rz => {
+                const beam = new THREE.Mesh(new THREE.BoxGeometry(36, 0.9, 1.5), darkSteelMat);
+                beam.position.set(-70, 8.6, rz);
+                const neon = new THREE.Mesh(new THREE.BoxGeometry(34, 0.22, 0.35), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+                neon.position.set(-70, 8.05, rz);
+                this.scene.add(beam, neon);
+            });
+
+            // West Mezzanine (y = 4.0m) + 2nd Floor Cover + Ramps
             addBox(-83, 3.7, 0, 16, 0.6, 52, bridgeMat, { jumpable: true, accent: 0x34d399, navSolid: false });
             addBox(-75.5, 4.55, 0, 0.8, 1.1, 14, structMat, { jumpable: true, accent: 0x34d399, navSolid: false });
             addRamp(-83, -33, 7.5, 14, 0, 4.0, 'S', 0x34d399);
@@ -511,6 +544,15 @@
             addBlock(50,  12, 2.0, 7.8, 10, structMat, false, 0xf59e0b, true);
             addBlock(50,  34, 2.0, 7.8, 10, structMat, false, 0xf59e0b, true);
 
+            // Overhead Hangar Crane Gantries (visual architectural depth)
+            [-24, 0, 24].forEach(rz => {
+                const beam = new THREE.Mesh(new THREE.BoxGeometry(36, 1.0, 1.6), darkSteelMat);
+                beam.position.set(70, 8.8, rz);
+                const rail = new THREE.Mesh(new THREE.BoxGeometry(34, 0.25, 0.4), new THREE.MeshBasicMaterial({ color: 0xf59e0b }));
+                rail.position.set(70, 8.2, rz);
+                this.scene.add(beam, rail);
+            });
+
             addBlock(64, -24, 6.0, 2.4, 10.5, cargoMat, true, 0xf59e0b, true);
             addBox(64, 3.6, -26, 5.4, 2.4, 5.8, cargoMat, { jumpable: true, accent: 0xfacc15, navSolid: false });
             addRamp(64, -12, 5.4, 13, 0, 2.4, 'N', 0xf59e0b);
@@ -525,12 +567,17 @@
             addRamp(84,  33.5, 7.5, 13, 0, 4.0, 'N', 0xf59e0b);
             this._buildRepairMech(72, 0, darkSteelMat, cargoMat);
 
+            // Perimeter Orbital Defense Turret Monuments (animated decorative heavy rail towers on outer flanks)
+            this._buildPerimeterDefenseTower(-90, -18, darkSteelMat, structMat, 0x38bdf8);
+            this._buildPerimeterDefenseTower( 90, -18, darkSteelMat, structMat, 0xf59e0b);
+            this._buildPerimeterDefenseTower(-90,  18, darkSteelMat, structMat, 0x34d399);
+            this._buildPerimeterDefenseTower( 90,  18, darkSteelMat, structMat, 0xfacc15);
+
             // =================================================================
             // 6B. TACTICAL WALLS, PEEK-CORNERS, L-BUNKERS & DODGE CORRIDORS
-            // (Preserves 3 BHop Highways: West X=-38, Center X=0, East X=+38!)
+            // (Preserves BHop Highways & verified LOS / Test Coordinates!)
             // =================================================================
             const wallDefs = [
-                // Foreground & South-West / South-East tactical cover walls (fixes empty spawn flanks!)
                 { x: -24, z: 54, w: 9.0, h: 3.4, d: 1.2, accent: 0x4ade80, slit: true },
                 { x:  24, z: 54, w: 9.0, h: 3.4, d: 1.2, accent: 0x4ade80, slit: true },
                 { x: -50, z: 60, w: 1.4, h: 3.5, d: 11.0, accent: 0x34d399, lwing: [4.2, 1.4, 5.2] },
@@ -540,7 +587,6 @@
                 { x: -58, z: 74, w: 7.5, h: 2.8, d: 1.2, accent: 0x4ade80 },
                 { x:  58, z: 74, w: 7.5, h: 2.8, d: 1.2, accent: 0x4ade80 },
 
-                // Mid-Arena Dodge Pillars & Peek T-Walls (between outer lanes and central citadel)
                 { x: -28, z: -38, w: 8.4, h: 3.4, d: 1.3, accent: 0x38bdf8, slit: true },
                 { x:  28, z: -38, w: 8.4, h: 3.4, d: 1.3, accent: 0x38bdf8, slit: true },
                 { x: -29, z: -12, w: 1.4, h: 3.6, d: 9.5, accent: 0x4ade80 },
@@ -550,26 +596,25 @@
                 { x: -26, z:  34, w: 8.0, h: 3.3, d: 1.3, accent: 0x38bdf8, slit: true },
                 { x:  26, z:  34, w: 8.0, h: 3.3, d: 1.3, accent: 0x38bdf8, slit: true },
 
-                // Outer West & East Flank Zig-Zag Blast Walls & Sniper Shields (X = -76..+76)
                 { x: -72, z:  52, w: 8.5, h: 3.5, d: 1.4, accent: 0x34d399 },
                 { x:  72, z:  52, w: 8.5, h: 3.5, d: 1.4, accent: 0xf59e0b },
                 { x: -64, z: -60, w: 10.0, h: 3.5, d: 1.4, accent: 0x22c55e, slit: true },
                 { x:  64, z: -60, w: 10.0, h: 3.5, d: 1.4, accent: 0xf59e0b, slit: true },
                 { x: -46, z: -68, w: 1.4, h: 3.6, d: 9.0, accent: 0x38bdf8 },
                 { x:  46, z: -68, w: 1.4, h: 3.6, d: 9.0, accent: 0x38bdf8 },
-                { x:   0, z: -72, w: 11.5, h: 3.4, d: 1.4, accent: 0x4ade80, slit: true }
+                { x:   0, z: -72, w: 11.5, h: 3.4, d: 1.4, accent: 0x4ade80, slit: true },
+                { x: -42, z:  16, w: 7.5, h: 3.2, d: 1.3, accent: 0x22c55e, slit: true },
+                { x:  42, z:  16, w: 7.5, h: 3.2, d: 1.3, accent: 0xf59e0b, slit: true }
             ];
 
             wallDefs.forEach(wd => {
                 if (wd.slit) {
-                    // Perforated Embrasure Bunker Wall: waist-high shield + flanking pillars + upper visor beam!
                     addBlock(wd.x, wd.z, wd.w, 1.35, wd.d, bunkerMat, true, wd.accent, true);
                     addBox(wd.x - wd.w * 0.42, 2.35, wd.z, wd.w * 0.16, 2.0, wd.d, darkSteelMat, { jumpable: false, navSolid: true });
                     addBox(wd.x + wd.w * 0.42, 2.35, wd.z, wd.w * 0.16, 2.0, wd.d, darkSteelMat, { jumpable: false, navSolid: true });
                     addBox(wd.x, 3.05, wd.z, wd.w, 0.7, wd.d, bunkerMat, { jumpable: true, accent: wd.accent, navSolid: false });
                 } else {
                     addBlock(wd.x, wd.z, wd.w, wd.h, wd.d, structMat, false, wd.accent, true);
-                    // Buttress rib columns on wall ends for layered silhouettes
                     const endOffX = wd.w > wd.d ? wd.w * 0.48 : 0;
                     const endOffZ = wd.d >= wd.w ? wd.d * 0.48 : 0;
                     addBlock(wd.x - endOffX, wd.z - endOffZ, 1.65, wd.h + 0.35, 1.65, darkSteelMat, false, wd.accent, true);
@@ -580,7 +625,7 @@
                 }
             });
 
-            // Stepped Peek Pillars & Jump-Vault Chest Barriers along North-to-South Lanes (keeping X=±38 & X=0 BHop highways clear!)
+            // Stepped Peek Pillars & Jump-Vault Chest Barriers along North-to-South Lanes
             [
                 [-14, -40], [14, -40],
                 [-14,  28], [14,  28],
@@ -593,10 +638,17 @@
             });
 
             // =================================================================
-            // 7. SOUTH COMMAND BASTION, SNIPER TOWERS, ARMORY & WAVE TRIGGERS
+            // 7. SOUTH COMMAND BASTION, SNIPER TOWERS, ARMORY & OVERHEAD SKY BEACON
             // =================================================================
             addBlock(-16, 66, 5.4, 2.6, 2.8, structMat, true, 0x34d399, true);
             addBlock( 16, 66, 5.4, 2.6, 2.8, structMat, true, 0x34d399, true);
+
+            // Command Bastion Overhead Gantry Frame above South Armory (Z=84)
+            const armoryArch = new THREE.Mesh(new THREE.BoxGeometry(16, 1.1, 2.2), darkSteelMat);
+            armoryArch.position.set(0, 7.2, 84);
+            this.scene.add(armoryArch);
+            addBlock(-8.2, 84, 1.6, 7.6, 2.2, darkSteelMat, false, 0x4ade80, true);
+            addBlock( 8.2, 84, 1.6, 7.6, 2.2, darkSteelMat, false, 0x4ade80, true);
 
             [[-72, 72, 'E'], [72, 72, 'W']].forEach(([tx, tz, rDir]) => {
                 addBox(tx, 3.9, tz, 14, 0.6, 14, bridgeMat, { jumpable: true, accent: 0x4ade80, navSolid: false });
@@ -611,12 +663,13 @@
 
             this._buildArmoryTerminal(0, 84, darkSteelMat);
 
-            // TWO SHOOTABLE 3D WAVE TRIGGER BUTTONS (South Bastion + Central 2nd Floor!)
+            // GIANT OVERHEAD GOLDEN SKY BEACON AT (0, 38, 0) — Shootable from ANY corner of the entire arena!
+            this._buildSkyWaveBeacon(0, 38, 0);
+            // Plus Ground Pedestal Wave Trigger at South Bastion (0, 0, 58) for quick close activation!
             this._buildWaveTriggerButton(0, 0, 58, darkSteelMat);
-            this._buildWaveTriggerButton(0, 4.0, 22, darkSteelMat);
 
             // =================================================================
-            // 8. 10 GRAV-JUMP PADS (INCLUDING 3RD FLOOR LAUNCHERS!)
+            // 8. 12 GRAV-JUMP PADS (INCLUDING 3RD FLOOR & FLANK LAUNCHERS!)
             // =================================================================
             const padCoords = [
                 { x: -16, z:  15, launchY: 17.5, launchZ: -11, launchX: 0 },
@@ -628,12 +681,17 @@
                 { x: -72, z: -48, launchY: 17.5, launchZ: 12,  launchX: 6 },
                 { x:  72, z: -48, launchY: 17.5, launchZ: 12,  launchX: -6 },
                 { x: -38, z: -10, launchY: 22.0, launchZ: -6,  launchX: 8 },
-                { x:  38, z: -10, launchY: 22.0, launchZ: -6,  launchX: -8 }
+                { x:  38, z: -10, launchY: 22.0, launchZ: -6,  launchX: -8 },
+                { x: -82, z:   0, launchY: 21.0, launchZ: 0,   launchX: 16 },
+                { x:  82, z:   0, launchY: 21.0, launchZ: 0,   launchX: -16 }
             ];
+            const jpBaseGeo = new THREE.CylinderGeometry(1.9, 2.25, 0.3, 18);
+            const jpGlowGeo = new THREE.TorusGeometry(1.5, 0.14, 8, 28);
+            const jpGlowMat = new THREE.MeshBasicMaterial({ color: 0x4ade80 });
             padCoords.forEach(jp => {
-                const base = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 2.25, 0.3, 18), darkSteelMat);
+                const base = new THREE.Mesh(jpBaseGeo, darkSteelMat);
                 base.position.set(jp.x, 0.15, jp.z);
-                const glow = new THREE.Mesh(new THREE.TorusGeometry(1.5, 0.14, 8, 28), new THREE.MeshBasicMaterial({ color: 0x4ade80 }));
+                const glow = new THREE.Mesh(jpGlowGeo, jpGlowMat);
                 glow.rotation.x = Math.PI / 2;
                 glow.position.set(jp.x, 0.34, jp.z);
                 this.scene.add(base, glow);
@@ -651,7 +709,9 @@
                 { x:  30, z: -60, type: 'shield', color: 0x34d399 },
                 { x: -72, z:  72, type: 'ammo',   color: 0xfacc15 },
                 { x:  72, z:  72, type: 'ammo',   color: 0xfacc15 },
-                { x:   0, z: -40, type: 'boost',  color: 0x38bdf8 }
+                { x:   0, z: -40, type: 'boost',  color: 0x38bdf8 },
+                { x: -77, z: -75, type: 'shield', color: 0x34d399 },
+                { x:  77, z: -75, type: 'ammo',   color: 0xfacc15 }
             ].forEach(p => {
                 const padRing = new THREE.Mesh(
                     new THREE.CylinderGeometry(1.25, 1.45, 0.16, 18),
@@ -674,7 +734,9 @@
                 { x: -58, z:  22, kind: 'fire' },
                 { x:  58, z:  22, kind: 'cryo' },
                 { x: -14, z:  42, kind: 'fire' },
-                { x:  14, z:  42, kind: 'cryo' }
+                { x:  14, z:  42, kind: 'cryo' },
+                { x: -76, z: -52, kind: 'fire' },
+                { x:  76, z: -52, kind: 'cryo' }
             ].forEach(bs => this._createBarrel(bs.x, bs.z, bs.kind));
 
             this._buildLightingAndSky();
@@ -682,23 +744,100 @@
         }
 
         /**
+         * Builds a Perimeter Orbital Defense Turret Monument on the outer wall flanks.
+         */
+        _buildPerimeterDefenseTower(x, z, darkSteelMat, structMat, accentColor) {
+            const g = new THREE.Group();
+            g.position.set(x, 0, z);
+            const tower = new THREE.Mesh(new THREE.BoxGeometry(4.4, 14.5, 4.4), darkSteelMat);
+            tower.position.y = 7.25;
+            const head = new THREE.Group();
+            head.position.set(0, 15.2, 0);
+            head.userData.yawOnly = true;
+            const pod = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.8, 3.8), structMat);
+            const barrelL = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 5.2, 8), darkSteelMat);
+            barrelL.rotation.x = Math.PI / 2;
+            barrelL.position.set(-0.7, 0.1, 2.8);
+            const barrelR = barrelL.clone();
+            barrelR.position.x = 0.7;
+            const optic = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.55, 0.6), new THREE.MeshBasicMaterial({ color: accentColor }));
+            optic.position.set(0, 0.45, 2.0);
+            head.add(pod, barrelL, barrelR, optic);
+            g.add(tower, head);
+            this.scene.add(g);
+            this.decorSpinners.push(head);
+        }
+
+        /**
+         * Builds the Giant Overhead Golden Sky-Beacon above the Central Citadel (y=26m),
+         * clearly visible & shootable from ANY position across the entire arena!
+         */
+        _buildSkyWaveBeacon(x, baseY, z) {
+            const g = new THREE.Group();
+            g.position.set(x, baseY, z);
+
+            const orb = new THREE.Mesh(
+                new THREE.OctahedronGeometry(2.7, 0),
+                new THREE.MeshBasicMaterial({ color: 0xfacc15 })
+            );
+            orb.userData.isWaveButton = true;
+
+            const ring = new THREE.Mesh(
+                new THREE.TorusGeometry(4.4, 0.18, 8, 32),
+                new THREE.MeshBasicMaterial({ color: 0x4ade80 })
+            );
+            ring.userData.isWaveButton = true;
+
+            const outerRing = new THREE.Mesh(
+                new THREE.TorusGeometry(6.0, 0.14, 8, 36),
+                new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+            );
+            outerRing.rotation.x = Math.PI / 2.4;
+            outerRing.userData.isWaveButton = true;
+
+            const skyBeam = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.6, 2.4, 56, 12),
+                new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.24 })
+            );
+            skyBeam.position.y = 4;
+            skyBeam.userData.isWaveButton = true;
+
+            const hitSphere = new THREE.Mesh(
+                new THREE.SphereGeometry(6.2, 12, 12),
+                new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+            );
+            hitSphere.userData.isWaveButton = true;
+
+            const hitCol = new THREE.Mesh(
+                new THREE.CylinderGeometry(3.2, 3.2, 56, 10),
+                new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+            );
+            hitCol.position.y = 4;
+            hitCol.userData.isWaveButton = true;
+
+            g.add(orb, ring, outerRing, skyBeam, hitSphere, hitCol);
+            g.visible = false;
+            this.scene.add(g);
+
+            this.waveButtons.push({ x, y: baseY, z, aimY: baseY, isSkyBeacon: true, group: g, orb, ring, outerRing });
+            this.waveButtonMeshes.push(orb, ring, outerRing, skyBeam, hitSphere, hitCol);
+        }
+
+        /**
          * Builds a reinforced Combat Pillbox (БОЕВОЙ ДОТ) with roof, rear entrance,
          * side armor walls, and a North-facing horizontal firing embrasure slit.
          */
         _buildPillbox(x, z, addBox, bunkerMat, darkSteelMat, accent) {
-            // Armored roof (jumpable top at y=3.6, open interior up to y=3.0!)
             addBox(x, 3.3, z, 10.6, 0.6, 8.6, bunkerMat, { jumpable: true, accent, navSolid: false });
-            // Left & Right side walls
             addBox(x - 4.7, 1.5, z, 1.2, 3.0, 8.2, bunkerMat, { jumpable: false, navSolid: true });
             addBox(x + 4.7, 1.5, z, 1.2, 3.0, 8.2, bunkerMat, { jumpable: false, navSolid: true });
-            // Rear framing (leaves 4.2m wide doorway in center back!)
             addBox(x - 3.3, 1.5, z + 3.7, 2.8, 3.0, 1.0, darkSteelMat, { jumpable: false, navSolid: true });
             addBox(x + 3.3, 1.5, z + 3.7, 2.8, 3.0, 1.0, darkSteelMat, { jumpable: false, navSolid: true });
-            // North Front Firing Embrasure: chest-high lower wall (0..1.35m) + upper lintel (2.35..3.0m)
             addBox(x, 0.675, z - 3.7, 9.2, 1.35, 1.0, darkSteelMat, { jumpable: true, accent, navSolid: true });
             addBox(x, 2.675, z - 3.7, 9.2, 0.65, 1.0, darkSteelMat, { jumpable: false, navSolid: false });
 
-            // Animated spinning tactical radar dish on bunker roof
+            // Roof tactical parapet shield & spinning radar dish
+            addBox(x, 4.05, z - 3.8, 7.6, 0.9, 0.6, darkSteelMat, { jumpable: true, accent, navSolid: false });
             const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 1.1, 8), darkSteelMat);
             mast.position.set(x, 4.1, z);
             const dish = new THREE.Mesh(
@@ -736,7 +875,6 @@
             );
             beaconBeam.position.y = 12;
 
-            // Generous invisible hit sphere around target button so shooting it from across room feels crisp!
             const hitSphere = new THREE.Mesh(
                 new THREE.SphereGeometry(1.35, 10, 10),
                 new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
@@ -745,10 +883,10 @@
             hitSphere.userData.isWaveButton = true;
 
             g.add(ped, orb, ring, beaconBeam, hitSphere);
-            g.visible = false; // Shown only during Intermission between waves!
+            g.visible = false;
             this.scene.add(g);
 
-            this.waveButtons.push({ x, y: baseY, z, group: g, orb, ring, beaconBeam });
+            this.waveButtons.push({ x, y: baseY, z, aimY: baseY + 2.45, group: g, orb, ring, beaconBeam });
             this.waveButtonMeshes.push(orb, ring, hitSphere);
         }
 

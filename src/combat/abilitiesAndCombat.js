@@ -708,7 +708,7 @@
                 const hits = this.raycaster.intersectObjects(targetMeshes, true);
 
                 let endPoint = new THREE.Vector3();
-                this.raycaster.ray.at(135, endPoint);
+                this.raycaster.ray.at(240, endPoint);
 
                 const hitAliensThisRay = new Set();
 
@@ -827,7 +827,9 @@
 
             if (gameCtx.waveState === 'INTERMISSION') {
                 for (const wb of this.map.waveButtons) {
-                    if (pos.distanceTo(new THREE.Vector3(wb.x, wb.y + 2.4, wb.z)) <= o.blastRadius + 2.0) {
+                    const targetY = wb.aimY !== undefined ? wb.aimY : (wb.y + 2.4);
+                    const hitRad = wb.isSkyBeacon ? 6.5 : 2.0;
+                    if (pos.distanceTo(new THREE.Vector3(wb.x, targetY, wb.z)) <= o.blastRadius + hitRad) {
                         gameCtx.onWaveButtonHit();
                         break;
                     }
@@ -965,23 +967,12 @@
 
             const coinCount = cfg.coinsMin + Math.floor(Math.random() * (cfg.coinsMax - cfg.coinsMin + 1));
             const totalCoinVal = coinCount * 15;
-            if (coinCount > 1) {
-                const half1 = Math.ceil(coinCount / 2) * 15;
-                this._spawnDynamicPickup(basePos.x, basePos.z, 'coin', half1);
-                if (totalCoinVal - half1 > 0) {
-                    this._spawnDynamicPickup(basePos.x, basePos.z, 'coin', totalCoinVal - half1);
-                }
-            } else if (coinCount === 1) {
+            if (totalCoinVal > 0) {
                 this._spawnDynamicPickup(basePos.x, basePos.z, 'coin', totalCoinVal);
             }
 
-            if (Math.random() < cfg.crystalChance) {
-                const crystalCount = cfg.isBoss ? 2 : 1;
-                const valFirst = crystalCount === 2 ? Math.ceil(cfg.crystalValue / 2) : cfg.crystalValue;
-                this._spawnDynamicPickup(basePos.x, basePos.z, 'crystal', valFirst);
-                if (crystalCount === 2 && cfg.crystalValue - valFirst > 0) {
-                    this._spawnDynamicPickup(basePos.x, basePos.z, 'crystal', cfg.crystalValue - valFirst);
-                }
+            if (Math.random() < cfg.crystalChance && cfg.crystalValue > 0) {
+                this._spawnDynamicPickup(basePos.x, basePos.z, 'crystal', cfg.crystalValue);
             }
 
             const supplyChance = cfg.isBoss ? 1.0 : (alien.type === 'brute' ? 0.65 : 0.2);
@@ -1024,7 +1015,35 @@
 
         spawnPickup(x, z, forcedType = null, isStatic = false, value = 1) {
             const type = forcedType || 'hp';
-            if (!isStatic && this.pickups.length >= 70) {
+            if (!isStatic && (type === 'coin' || type === 'crystal')) {
+                const mergeGlobal = this.pickups.length >= 24;
+                let fallbackMatch = null;
+                for (let i = 0; i < this.pickups.length; i++) {
+                    const existing = this.pickups[i];
+                    if (existing.isStatic || existing.type !== type) continue;
+                    const dist = Math.hypot(existing.mesh.position.x - x, existing.mesh.position.z - z);
+                    if (dist <= 7.0) {
+                        existing.value += value;
+                        existing.life = Math.max(existing.life, 34);
+                        const s = type === 'coin'
+                            ? Math.min(2.6, 1 + Math.log2(1 + existing.value / 15) * 0.34)
+                            : Math.min(2.4, 1 + Math.log2(1 + existing.value) * 0.28);
+                        existing.mesh.scale.setScalar(s);
+                        return existing;
+                    }
+                    if (mergeGlobal && !fallbackMatch) fallbackMatch = existing;
+                }
+                if (fallbackMatch) {
+                    fallbackMatch.value += value;
+                    fallbackMatch.life = Math.max(fallbackMatch.life, 34);
+                    const s = type === 'coin'
+                        ? Math.min(2.6, 1 + Math.log2(1 + fallbackMatch.value / 15) * 0.34)
+                        : Math.min(2.4, 1 + Math.log2(1 + fallbackMatch.value) * 0.28);
+                    fallbackMatch.mesh.scale.setScalar(s);
+                    return fallbackMatch;
+                }
+            }
+            if (!isStatic && this.pickups.length >= 48) {
                 for (let i = 0; i < this.pickups.length; i++) {
                     const existing = this.pickups[i];
                     if (!existing.isStatic && existing.type === type) {
@@ -1033,7 +1052,7 @@
                         return existing;
                     }
                 }
-                if (this.pickups.length >= 78) {
+                if (this.pickups.length >= 60) {
                     const dropIdx = this.pickups.findIndex(p => !p.isStatic && p.type !== 'coin' && p.type !== 'crystal');
                     const evictIdx = dropIdx >= 0 ? dropIdx : this.pickups.findIndex(p => !p.isStatic);
                     if (evictIdx >= 0) {
@@ -1050,6 +1069,9 @@
                 const disk = new THREE.Mesh(this._coinGeo, this._coinMat);
                 const inner = new THREE.Mesh(this._coinInnerGeo, this._coinInnerMat);
                 group.add(disk, inner);
+                if (value > 15) {
+                    group.scale.setScalar(Math.min(2.4, 1 + Math.log2(1 + value / 15) * 0.32));
+                }
             } else if (type === 'crystal') {
                 const cColor = value >= 4 ? 0xf59e0b : (value >= 2 ? 0x38bdf8 : 0x4ade80);
                 let cMat = this._crystalMats.get(cColor);
@@ -1378,7 +1400,9 @@
                     detonate = true;
                 } else if (gameCtx.waveState === 'INTERMISSION') {
                     for (const wb of this.map.waveButtons) {
-                        if (o.mesh.position.distanceTo(new THREE.Vector3(wb.x, wb.y + 2.4, wb.z)) < 2.2) {
+                        const targetY = wb.aimY !== undefined ? wb.aimY : (wb.y + 2.4);
+                        const hitRad = wb.isSkyBeacon ? 5.6 : 2.2;
+                        if (o.mesh.position.distanceTo(new THREE.Vector3(wb.x, targetY, wb.z)) < hitRad) {
                             detonate = true;
                             break;
                         }

@@ -1230,7 +1230,7 @@
             if (this.elIntermissionBanner) {
                 this.elIntermissionBanner.classList.toggle('show', g.waveState === 'INTERMISSION');
                 if (g.waveState === 'INTERMISSION') {
-                    this.elIntermissionBanner.textContent = `ПЕРЕРЫВ • [B] МАГАЗИН • ВЫСТРЕЛИТЕ В ЗОЛОТОЙ МАЯК ДЛЯ ВОЛНЫ ${g.wave + 1}`;
+                    this.elIntermissionBanner.textContent = `ПЕРЕРЫВ • [B] МАГАЗИН • ВЫСТРЕЛИТЕ В ЗОЛОТОЙ МАЯК В НЕБЕ ДЛЯ ВОЛНЫ ${g.wave + 1}`;
                 }
             }
 

@@ -1088,44 +1088,50 @@
                 if (active) d.openTimer = 3.2;
             });
 
-            // Escalated Hardcore Horde + All 18 Robot Classes (Machine-Gunners, Anti-Turret Saboteurs, Sappers, Dreadnoughts!)
-            const total = 14 + waveNum * 7;
+            // Steep Wave 7 -> 18+ Hardcore Escalation across All 22 Robot Classes!
+            const total = 14 + waveNum * 7 + Math.max(0, waveNum - 6) * 3;
             for (let i = 0; i < total; i++) {
                 const r = Math.random();
                 if (waveNum % 5 === 0 && i === total - 1) {
                     this.enemiesToSpawn.push(waveNum >= 10 ? 'dreadnought' : 'overlord');
+                } else if (waveNum >= 18 && (i === Math.floor(total * 0.4) || i === Math.floor(total * 0.78))) {
+                    this.enemiesToSpawn.push(i % 2 === 0 ? 'dreadnought' : 'overlord');
                 } else if (waveNum >= 10 && i === Math.floor(total * 0.55)) {
-                    this.enemiesToSpawn.push(waveNum >= 15 ? 'dreadnought' : 'overlord');
-                } else if (waveNum >= 12 && r < 0.08) {
+                    this.enemiesToSpawn.push(waveNum >= 14 ? 'dreadnought' : 'overlord');
+                } else if (waveNum >= 9 && r < 0.07) {
+                    this.enemiesToSpawn.push('siege_ram');
+                } else if (waveNum >= 8 && r < 0.14) {
+                    this.enemiesToSpawn.push('plasma_mortar');
+                } else if (waveNum >= 11 && r < 0.23) {
                     this.enemiesToSpawn.push('heavy_gunner');
-                } else if (waveNum >= 5 && r < 0.16) {
+                } else if (waveNum >= 7 && r < 0.30) {
+                    this.enemiesToSpawn.push(r < 0.265 ? 'phantom_blade' : 'drone_swarm');
+                } else if (waveNum >= 5 && r < 0.39) {
                     this.enemiesToSpawn.push('gunner');
-                } else if (waveNum >= 3 && r < 0.24) {
+                } else if (waveNum >= 3 && r < 0.46) {
                     this.enemiesToSpawn.push('turret_killer');
-                } else if (waveNum >= 2 && r < 0.31) {
+                } else if (waveNum >= 2 && r < 0.52) {
                     this.enemiesToSpawn.push('sapper');
-                } else if (waveNum >= 6 && r < 0.37) {
+                } else if (waveNum >= 6 && r < 0.58) {
                     this.enemiesToSpawn.push('aegis_commander');
-                } else if (waveNum >= 5 && r < 0.43) {
+                } else if (waveNum >= 5 && r < 0.64) {
                     this.enemiesToSpawn.push('rail_enforcer');
-                } else if (waveNum >= 4 && r < 0.50) {
-                    this.enemiesToSpawn.push(r < 0.465 ? 'cryo_trooper' : 'pyro_trooper');
-                } else if (waveNum >= 2 && r < 0.57) {
+                } else if (waveNum >= 4 && r < 0.70) {
+                    this.enemiesToSpawn.push(r < 0.67 ? 'cryo_trooper' : 'pyro_trooper');
+                } else if (waveNum >= 2 && r < 0.76) {
                     this.enemiesToSpawn.push('berserker');
-                } else if (waveNum >= 4 && r < 0.65) {
+                } else if (waveNum >= 4 && r < 0.82) {
                     this.enemiesToSpawn.push('brute');
-                } else if (waveNum >= 2 && r < 0.72) {
-                    this.enemiesToSpawn.push(i % 2 === 0 ? 'gunner' : 'sniper');
-                } else if (waveNum >= 3 && r < 0.79) {
+                } else if (waveNum >= 2 && r < 0.87) {
+                    this.enemiesToSpawn.push(i % 2 === 0 ? 'gunner' : 'drone_swarm');
+                } else if (waveNum >= 3 && r < 0.92) {
                     this.enemiesToSpawn.push('grenadier');
-                } else if (r < 0.86) {
-                    this.enemiesToSpawn.push('shieldbearer');
-                } else if (waveNum >= 2 && r < 0.92) {
-                    this.enemiesToSpawn.push('leaper');
                 } else if (r < 0.96) {
-                    this.enemiesToSpawn.push('spitter');
+                    this.enemiesToSpawn.push('shieldbearer');
+                } else if (waveNum >= 2 && r < 0.98) {
+                    this.enemiesToSpawn.push('leaper');
                 } else {
-                    this.enemiesToSpawn.push('scout');
+                    this.enemiesToSpawn.push(waveNum >= 7 ? 'gunner' : (r < 0.99 ? 'spitter' : 'scout'));
                 }
             }
 
@@ -1138,8 +1144,10 @@
             this.showBanner(
                 isBossWave ? `ВОЛНА ${waveNum} • АЛЬФА-БОСС` : `ВОЛНА ${waveNum} (${total} ЕД.)`,
                 isBossWave
-                    ? 'ТРЕВОГА: ДРЕДНОУТ «НЕМЕЗИДА» И ШТУРМОВАЯ ОРДА С ПУЛЕМЁТАМИ!'
-                    : 'Шлюзы вскрыты! Берегитесь пулемётчиков «ГАТЛИНГ» и диверсантов против турелей!'
+                    ? 'ТРЕВОГА: ДРЕДНОУТЫ, ТАРАНЫ И ШТУРМОВАЯ ОРДА С ПУЛЕМЁТАМИ!'
+                    : (waveNum >= 7
+                        ? 'ЭСКАЛАЦИЯ 7+: Пулемётчики, Тараны, Зенитки и Фантомы прорывают периметр!'
+                        : 'Шлюзы вскрыты! Берегитесь пулемётчиков «ГАТЛИНГ» и диверсантов против турелей!')
             );
             this.ui.syncHUD();
         }
@@ -1266,7 +1274,9 @@
         update(rawDt) {
             this.map.decorSpinners.forEach((obj, i) => {
                 obj.rotation.y += rawDt * (i % 2 === 0 ? 0.95 : -1.25);
-                obj.rotation.x += rawDt * (i % 2 === 0 ? 0.35 : 0.65);
+                if (!obj.userData || !obj.userData.yawOnly) {
+                    obj.rotation.x += rawDt * (i % 2 === 0 ? 0.35 : 0.65);
+                }
             });
 
             if (this.waveState === 'INTERMISSION') {
@@ -1498,13 +1508,13 @@
             if (this.waveState === 'COMBAT' && this.combat.timeStopTimer <= 0) {
                 if (this.waveSpawning) {
                     const spawnScale = this.combat.timeSlowTimer > 0 ? 0.25 : 1.0;
-                    const maxConcurrent = Math.min(34, 14 + this.wave);
+                    const maxConcurrent = Math.min(38, 14 + Math.floor(this.wave * 1.15));
                     this.spawnTimer -= dt * spawnScale;
                     if (this.spawnTimer <= 0 && this.enemiesToSpawn.length > 0 && this.enemies.getAliveCount() < maxConcurrent) {
                         const doorIdx = this.activeDoorIndices[Math.floor(Math.random() * this.activeDoorIndices.length)];
                         const door = this.map.breachDoors[doorIdx];
                         this.enemies.spawnAlien(this.enemiesToSpawn.pop(), this.wave, door);
-                        this.spawnTimer = Math.max(0.14, 0.72 - this.wave * 0.032);
+                        this.spawnTimer = Math.max(0.11, 0.68 - this.wave * 0.032);
                         this.ui.syncHUD();
                     }
                     if (this.enemiesToSpawn.length === 0) this.waveSpawning = false;

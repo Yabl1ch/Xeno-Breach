@@ -104,11 +104,13 @@
 
         spawnAlien(type, waveNum, door) {
             const base = XB.ENEMY_TYPES[type] || XB.ENEMY_TYPES.scout;
-            const lateWave = Math.max(0, waveNum - 6);
-            const hpScale = 1 + lateWave * 0.075;
+            const w7 = Math.max(0, waveNum - 6);
+            const hpScale = 1 + w7 * 0.14 + Math.pow(w7, 1.35) * 0.035;
             const hp = Math.round((base.hpBase + waveNum * base.hpPerWave) * hpScale);
-            const speed = base.speed + Math.min(waveNum * 0.25, base.speedMaxBonus);
-            const scaledDamage = Math.round(base.damage * (1 + Math.max(0, waveNum - 1) * 0.11 + lateWave * 0.055));
+            const speed = base.speed + Math.min(waveNum * 0.25, base.speedMaxBonus) + Math.min(2.4, w7 * 0.18);
+            const dmgScale = 1 + Math.max(0, waveNum - 1) * 0.10 + w7 * 0.12 + Math.pow(w7, 1.2) * 0.03;
+            const scaledDamage = Math.round(base.damage * dmgScale);
+            const cdMult = Math.max(0.62, 1 - w7 * 0.025);
 
             const group = new THREE.Group();
             const hipPivot = new THREE.Group();
@@ -177,7 +179,7 @@
             torsoPivot.add(abdomen);
 
             // Layered Industrial Carapace Chassis + Reactive Armor Plates
-            const isHeavyFrame = (type === 'brute' || type === 'overlord' || type === 'heavy_gunner' || type === 'dreadnought');
+            const isHeavyFrame = (type === 'brute' || type === 'overlord' || type === 'heavy_gunner' || type === 'dreadnought' || type === 'siege_ram' || type === 'plasma_mortar');
             const isShieldFrame = Boolean(base.hasFrontShield);
             const chestKey = isHeavyFrame ? 'heavy' : (isShieldFrame ? 'shield' : 'std');
             const chestW = isHeavyFrame ? 1.18 : (isShieldFrame ? 0.92 : 0.72);
@@ -192,6 +194,13 @@
             chestFront.rotation.x = -0.14;
             chestFront.userData.hitPart = 'body';
             torsoPivot.add(chestFront);
+
+            if (base.isSiegeRam) {
+                const ramProW = new THREE.Mesh(this._getGeo('ramProw', () => new THREE.BoxGeometry(chestW * 1.18, 0.56, 0.44)), eyeMat);
+                ramProW.position.set(0, 0.56, 0.42);
+                ramProW.userData.hitPart = 'body';
+                torsoPivot.add(ramProW);
+            }
 
             const chestPlateGeo = this._getGeo('chestPlate_' + chestKey, () => new THREE.BoxGeometry(chestW * 0.28, 0.38, 0.08));
             const chestPlateL = new THREE.Mesh(chestPlateGeo, armorTrimMat);
@@ -241,13 +250,17 @@
             }
 
             let ammoDrum = null;
-            if (type === 'grenadier' || type === 'dreadnought') {
-                const mortar = new THREE.Mesh(this._getGeo('mortar', () => new THREE.CylinderGeometry(0.18, 0.21, 0.82, 12)), armorMat);
-                mortar.position.set(0, 0.98, -0.26);
-                mortar.rotation.x = -0.38;
-                const mRim = new THREE.Mesh(this._getGeo('mRim', () => new THREE.TorusGeometry(0.18, 0.035, 6, 16)), eyeMat);
-                mRim.position.set(0, 1.35, -0.4);
-                mRim.rotation.x = Math.PI / 2 - 0.38;
+            if (type === 'grenadier' || type === 'dreadnought' || type === 'plasma_mortar') {
+                const tubeOffsets = type === 'plasma_mortar' ? [-0.24, 0.24] : [0];
+                tubeOffsets.forEach(ox => {
+                    const mortar = new THREE.Mesh(this._getGeo('mortar', () => new THREE.CylinderGeometry(0.18, 0.21, 0.82, 12)), armorMat);
+                    mortar.position.set(ox, 0.98, -0.26);
+                    mortar.rotation.x = -0.38;
+                    const mRim = new THREE.Mesh(this._getGeo('mRim', () => new THREE.TorusGeometry(0.18, 0.035, 6, 16)), eyeMat);
+                    mRim.position.set(ox, 1.35, -0.4);
+                    mRim.rotation.x = Math.PI / 2 - 0.38;
+                    torsoPivot.add(mortar, mRim);
+                });
                 ammoDrum = new THREE.Mesh(this._getGeo('ammoDrum', () => new THREE.CylinderGeometry(0.18, 0.18, 0.28, 10)), skinMat);
                 ammoDrum.rotation.z = Math.PI / 2;
                 ammoDrum.position.set(-0.34, 0.56, -0.22);
@@ -255,7 +268,7 @@
                 mast.position.set(0.32, 0.98, 0.04);
                 const sensor = new THREE.Mesh(this._getGeo('sensor', () => new THREE.BoxGeometry(0.12, 0.1, 0.18)), eyeMat);
                 sensor.position.set(0.32, 1.2, 0.08);
-                torsoPivot.add(mortar, mRim, ammoDrum, mast, sensor);
+                torsoPivot.add(ammoDrum, mast, sensor);
             }
 
             if (base.isGunner) {
@@ -684,6 +697,7 @@
                 score: base.score,
                 attackRange: base.attackRange,
                 damage: scaledDamage,
+                cdMult,
                 radius: base.radius,
                 ranged: base.ranged,
                 strideFreq: base.strideFreq,
@@ -1227,18 +1241,18 @@
                                     } else if (!targetTurret) {
                                         onDamagePlayer(a.damage, pos);
                                     }
-                                    a.attackCooldown = a.type === 'shieldbearer' ? 1.2 : (a.cfg.isBerserker ? 0.65 : 0.92);
+                                    a.attackCooldown = (a.type === 'shieldbearer' ? 1.2 : (a.cfg.isBerserker ? 0.65 : 0.92)) * (a.cdMult || 1);
                                     a.attackWindup = 0.28;
                                 }
                             }
                         } else if (a.cfg.isSniper && hasLOS && distToPlayer <= a.attackRange) {
-                            a.sniperAimTimer = a.cfg.isRailEnforcer ? 0.65 : 0.85;
+                            a.sniperAimTimer = (a.cfg.isRailEnforcer ? 0.65 : 0.85) * (a.cdMult || 1);
                         } else if ((a.cfg.isGunner || a.cfg.isPyroUnit) && hasLOS && distToPlayer <= a.attackRange) {
                             if (a.cfg.isBoss && distToPlayer <= 6.2) {
                                 a.meleeChargeWindup = 0.36;
                             } else if (a.type === 'dreadnought' && distToPlayer > 9.0 && Math.random() < 0.28) {
                                 this._fireEnemyProjectile(a, playerPos, playerVel, 'grenade');
-                                a.attackCooldown = 1.8;
+                                a.attackCooldown = 1.8 * (a.cdMult || 1);
                                 a.attackWindup = 0.28;
                             } else {
                                 a.burstLeft = a.cfg.mgBurstCount || 5;
@@ -1246,14 +1260,17 @@
                             }
                         } else if (a.cfg.isGrenadier && distToPlayer <= a.attackRange && distToPlayer > 7.5 && hasLOS) {
                             this._fireEnemyProjectile(a, playerPos, playerVel, 'grenade');
-                            a.attackCooldown = 2.65;
+                            if (a.cfg.isHeavyMortar) {
+                                this._fireEnemyProjectile(a, { x: playerPos.x + (Math.random() - 0.5) * 6.5, y: playerPos.y, z: playerPos.z + (Math.random() - 0.5) * 6.5 }, playerVel, 'grenade');
+                            }
+                            a.attackCooldown = 2.65 * (a.cdMult || 1);
                             a.attackWindup = 0.3;
                         } else if (distToPlayer <= a.attackRange) {
                             if (a.cfg.isBoss && distToPlayer <= 5.5 && hasLOS) {
                                 a.meleeChargeWindup = 0.36;
                             } else if (hasLOS) {
                                 this._fireEnemyProjectile(a, playerPos, playerVel, a.cfg.isCryoUnit ? 'cryo' : 'plasma');
-                                a.attackCooldown = a.cfg.isBoss ? 1.45 : 1.75;
+                                a.attackCooldown = (a.cfg.isBoss ? 1.45 : 1.75) * (a.cdMult || 1);
                                 a.attackWindup = 0.25;
                             }
                         }
