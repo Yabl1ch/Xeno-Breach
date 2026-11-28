@@ -244,18 +244,20 @@
             </div>
             <h1 class="game-title">XENO-BREACH</h1>
             <p class="game-subtitle">
-                3-ярусный комплекс с боевыми ДОТами, скайбриджами и трассами БХОП! Сражайтесь против бронированных роботов-танков, снайперов и гренадёров. Выбивайте монеты на 16 пушек (включая SCAR-H, ВСС «Винторез», AWM и Barrett M107) и обвесы, тратьте кристаллы на броню (до Квантового Экзо-Апекса) и способности перчатки, а между волнами отдыхайте и стреляйте в золотой маяк!
+                3-ярусный комплекс с боевыми ДОТами, скайбриджами и трассами БХОП! Противостоите 32 классам умных роботов и боссов. Открывайте 20 пушек и 16 обвесов за золото, синтезируйте недостающие Кристаллы из монет, стройте Тесла-башни, Мортиры и Рем-Маяки — весь прогресс и база автоматически сохраняются!
             </p>
 
             <div class="controls-grid">
                 <div class="ctrl-item"><span class="key-cap">W A S D</span> Движение и честный эйр-стрейф</div>
                 <div class="ctrl-item"><span class="key-cap">SPACE / CTRL</span> Баннихоп (БХО) / Присед и Подкат за укрытием</div>
-                <div class="ctrl-item"><span class="key-cap">1 – 6 / ПКМ</span> 6 слотов пушек (SCAR-H, снайперки) • [ПКМ] Оптика</div>
-                <div class="ctrl-item"><span class="key-cap">C / U / R</span> Стройка у стен: Полы, Крыши, Лестницы, Ежи, ДОТ, Гатлинг</div>
-                <div class="ctrl-item"><span class="key-cap">Q E F T V Y</span> 6 ячеек перчатки (Y — Полимер-Турель!) и Кольцо</div>
-                <div class="ctrl-item"><span class="key-cap">B / TAB</span> Магазин и Крафт • Автосбор лута и починка баз после волны</div>
+                <div class="ctrl-item"><span class="key-cap">1 – 6 / ПКМ</span> 6 слотов из 20 пушек и 16 обвесов • [ПКМ] Оптика</div>
+                <div class="ctrl-item"><span class="key-cap">C / U / R</span> 14 построек: Полы, Крыши, Лестницы, Тесла, Мортира, Маяк</div>
+                <div class="ctrl-item"><span class="key-cap">Q E F T V Y</span> 6 ячеек из 12 способностей (Орбита-Удар, Воронка, Берсерк)</div>
+                <div class="ctrl-item"><span class="key-cap">B / TAB</span> Магазин, Синтез кристаллов за монеты и Автосохранение</div>
             </div>
 
+            <div id="menu-records" class="shop-guide-banner" style="margin-bottom:14px; display:none;"></div>
+            <button class="ds-btn-primary" id="btn-continue" style="display:none; margin-bottom:10px; background:linear-gradient(135deg,#059669,#10b981); border-color:#4ade80;">ПРОДОЛЖИТЬ ОБОРОНУ</button>
             <button class="ds-btn-primary" id="btn-start">НАЧАТЬ ОБОРОНУ</button>
         </div>
     </div>
@@ -351,6 +353,7 @@
             <h2 class="game-title" style="font-size:32px;">ПАУЗА</h2>
             <p class="game-subtitle">Передохните, командир. Боевые роботы штурмуют северные шлюзы.</p>
             <button class="ds-btn-primary" id="btn-resume">ПРОДОЛЖИТЬ БОЙ</button>
+            <button class="ds-btn-secondary" id="btn-save-menu" style="margin-bottom:8px;">СОХРАНИТЬ И В МЕНЮ</button>
             <button class="ds-btn-secondary" id="btn-restart-pause">НАЧАТЬ ЗАНОВО</button>
         </div>
     </div>
@@ -378,6 +381,7 @@
                 </div>
             </div>
 
+            <div id="go-best" class="shop-status-pill" style="margin:0 auto 14px auto; display:inline-block;"></div>
             <button class="ds-btn-primary" id="btn-restart">ПОВТОРИТЬ ОБОРОНУ</button>
         </div>
     </div>

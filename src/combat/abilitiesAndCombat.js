@@ -23,12 +23,13 @@
             this.playerOrbs = [];
             this.flamePuffs = [];
             this.firePools = [];
+            this.vortexTraps = [];
             this.shockwaves = [];
             this.tracers = [];
             this.particles = [];
             this.pickups = [];
 
-            // Polymer Glove Loadout (6 Active Slots out of 9 total abilities!)
+            // Polymer Glove Loadout (6 Active Slots out of 12 total abilities!)
             this.unlockedPowers = new Set([0, 1, 2, 3, 4, 5]);
             this.equippedGloveSlots = [0, 1, 2, 3, 4, 5]; // [Q, E, F/R, T, V, Y]
             this.activeSlotIndex = 0;
@@ -41,6 +42,7 @@
             // Active Buffs & Protection
             this.aegisShieldTimer = 0;
             this.polymerFireBuffTimer = 0;
+            this.overdriveTimer = 0;
             this.timeSlowTimer = 0;
             this.timeStopTimer = 0;
             this.shieldBreakNovaCooldown = 0;
@@ -107,6 +109,8 @@
             this.flamePuffs = [];
             this.firePools.forEach(p => this.scene.remove(p.mesh));
             this.firePools = [];
+            this.vortexTraps.forEach(v => this.scene.remove(v.mesh));
+            this.vortexTraps = [];
             this.shockwaves.forEach(s => { s.mesh.visible = false; this._freeShockwaves.push(s); });
             this.shockwaves = [];
             this.tracers.forEach(t => { t.mesh.visible = false; this._freeTracers.push(t); });
@@ -127,6 +131,7 @@
 
             this.aegisShieldTimer = 0;
             this.polymerFireBuffTimer = 0;
+            this.overdriveTimer = 0;
             this.timeSlowTimer = 0;
             this.timeStopTimer = 0;
             this.shieldBreakNovaCooldown = 0;
@@ -148,6 +153,9 @@
             let rateMult = 1.0;
             let critMult = 1.75 + (base.critBonus || 0);
             let polyBurst = false;
+            let cryoHit = 0;
+            let shockHit = 0;
+            let polyRestore = 0;
 
             if (equippedAttMap) {
                 for (const slot of ['barrel', 'mag', 'optic', 'core']) {
@@ -164,7 +172,15 @@
                     if (att.rateMult) rateMult *= att.rateMult;
                     if (att.critBonus) critMult += att.critBonus;
                     if (att.polyBurst) polyBurst = true;
+                    if (att.cryoHit) cryoHit = Math.max(cryoHit, att.cryoHit);
+                    if (att.shockHit) shockHit = Math.max(shockHit, att.shockHit);
+                    if (att.polyRestore) polyRestore += att.polyRestore;
                 }
+            }
+
+            if (this.overdriveTimer > 0) {
+                dmgMult *= 1.35;
+                rateMult *= 0.66;
             }
 
             return {
@@ -175,7 +191,10 @@
                 reloadTime: base.reloadTime * reloadMult,
                 fireRate: base.fireRate * rateMult,
                 critMult,
-                polyBurst
+                polyBurst,
+                cryoHit,
+                shockHit,
+                polyRestore
             };
         }
 
@@ -386,6 +405,68 @@
                     });
                 }
                 gameCtx.showToast(`ПОЛИМЕР-ТУРЕЛЬ РАЗВЁРНУТА (${Math.round(power.duration * areaMult)}с)`, power.color);
+            } else if (power.id === 'orbital_strike') {
+                this.raycaster.setFromCamera(new THREE.Vector2(0, 0), this.camera);
+                const strikePt = pPos.clone().addScaledVector(new THREE.Vector3(forward.x, 0, forward.z).normalize(), 24);
+                const targetMeshes = this._collectTargetMeshes(false);
+                const hits = this.raycaster.intersectObjects(targetMeshes, true);
+                if (hits.length > 0 && hits[0].distance < 95) {
+                    strikePt.copy(hits[0].point);
+                }
+                const skyTop = new THREE.Vector3(strikePt.x, strikePt.y + 46, strikePt.z);
+                this._spawnTracer(skyTop, strikePt, 0xfacc15, 0.85);
+                this._spawnTracer(skyTop, strikePt, 0xffffff, 0.35);
+                const blastR = power.radius * areaMult;
+                this._spawnShockwave(strikePt, blastR, power.hex, 0.55);
+                this._spawnShockwave(strikePt, blastR * 0.6, 0xf97316, 0.42);
+                this._spawnParticles(strikePt, power.hex, 34, 18);
+                this.sound.playExplosion();
+                XB.events.emit('camera:shake', { intensity: 0.45 });
+                let hitCount = 0;
+                for (let i = this.enemies.aliens.length - 1; i >= 0; i--) {
+                    const a = this.enemies.aliens[i];
+                    if (a.dying) continue;
+                    const d = a.group.position.distanceTo(strikePt);
+                    if (d <= blastR + a.radius) {
+                        a.burnTimer = Math.max(a.burnTimer, 5.0);
+                        a.shockTimer = Math.max(a.shockTimer, 2.5);
+                        hitCount++;
+                        this.damageAlien(a, power.power * powMult, a.group.position.clone().add(new THREE.Vector3(0, 1.4, 0)), power.hex, false, 1.75, gameCtx);
+                    }
+                }
+                gameCtx.showToast(`ОРБИТАЛЬНЫЙ УДАР: НАКРЫТО ${hitCount}`, power.color);
+            } else if (power.id === 'vortex_trap') {
+                this.raycaster.setFromCamera(new THREE.Vector2(0, 0), this.camera);
+                const flatFwd = new THREE.Vector3(forward.x, 0, forward.z).normalize();
+                const trapPos = pPos.clone().addScaledVector(flatFwd, 14);
+                const hits = this.raycaster.intersectObjects(this._collectTargetMeshes(false), true);
+                if (hits.length > 0 && hits[0].distance < 50) trapPos.copy(hits[0].point);
+                trapPos.x = Math.max(-this.map.ARENA_LIMIT_X + 3, Math.min(this.map.ARENA_LIMIT_X - 3, trapPos.x));
+                trapPos.z = Math.max(-this.map.ARENA_LIMIT_Z + 3, Math.min(this.map.ARENA_LIMIT_Z - 3, trapPos.z));
+                const floorY = this.map.getFloorHeightAt(trapPos.x, trapPos.z, pPos.y + 1.5);
+                const vMesh = new THREE.Group();
+                vMesh.position.set(trapPos.x, floorY + 1.2, trapPos.z);
+                vMesh.add(
+                    new THREE.Mesh(new THREE.OctahedronGeometry(0.65, 1), new THREE.MeshBasicMaterial({ color: 0x0f172a })),
+                    new THREE.Mesh(new THREE.TorusGeometry(2.4, 0.14, 8, 24), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }))
+                );
+                vMesh.children[1].rotation.x = Math.PI / 2;
+                this.scene.add(vMesh);
+                this.vortexTraps.push({
+                    mesh: vMesh,
+                    radius: power.radius * areaMult,
+                    life: power.duration * areaMult,
+                    dmg: power.power * powMult,
+                    tick: 0
+                });
+                gameCtx.showToast(`ГРАВИ-ВОРОНКА УСТАНОВЛЕНА (${(power.duration * areaMult).toFixed(1)}с)`, power.color);
+            } else if (power.id === 'nano_overdrive') {
+                const dur = power.duration * areaMult;
+                this.overdriveTimer = Math.max(this.overdriveTimer, dur);
+                const heal = Math.round(power.power * powMult);
+                gameCtx.restoreHpAndShield(heal, Math.round(heal * 0.9));
+                this._spawnShockwave(pPos.clone().add(new THREE.Vector3(0, 1.3, 0)), 11, power.hex, 0.36);
+                gameCtx.showToast(`НАНО-БЕРСЕРК (${dur.toFixed(1)}с): +35% УРОН И +50% ТЕМП!`, power.color);
             }
 
             XB.events.emit('hud:sync');
@@ -597,6 +678,30 @@
                 return;
             }
 
+            // 2b. SINGULARITY BLACK HOLE LAUNCHER ("ГОРИЗОНТ")
+            if (weaponCfg.kind === 'black_hole') {
+                const dir = new THREE.Vector3(0, 0.04, -1).applyQuaternion(this.camera.quaternion).normalize();
+                const orb = new THREE.Group();
+                orb.add(
+                    new THREE.Mesh(new THREE.SphereGeometry(0.45, 14, 14), new THREE.MeshBasicMaterial({ color: 0x090d16 })),
+                    new THREE.Mesh(new THREE.TorusGeometry(0.85, 0.08, 8, 20), new THREE.MeshBasicMaterial({ color: 0x67e8f9 }))
+                );
+                orb.position.copy(muzzleWorld);
+                this.scene.add(orb);
+                this.playerOrbs.push({
+                    mesh: orb,
+                    vel: dir.multiplyScalar(27),
+                    gravity: 0,
+                    damage: Math.round(stats.damage * dmgMult),
+                    blastRadius: 11.5,
+                    life: 2.6,
+                    ratio: 1.4,
+                    kind: 'black_hole',
+                    orbRadius: 0.75
+                });
+                return;
+            }
+
             // 3. HYDRA TRIPLE HOMING MICRO-MISSILES ("ГИДРА-3")
             if (weaponCfg.kind === 'micro_missile') {
                 for (let m = 0; m < 3; m++) {
@@ -741,6 +846,15 @@
                         }
 
                         hitAliensThisRay.add(alien);
+                        if (weaponCfg.empWeapon) {
+                            alien._shieldedTimer = 0;
+                            alien._revealTimer = 4.0;
+                            alien.shockTimer = Math.max(alien.shockTimer, 2.0);
+                        }
+                        if (stats.cryoHit > 0) alien.shockTimer = Math.max(alien.shockTimer, stats.cryoHit);
+                        if (stats.shockHit > 0) alien.shockTimer = Math.max(alien.shockTimer, stats.shockHit);
+                        if (stats.polyRestore > 0) this.polymerEnergy = Math.min(this.maxPolymerEnergy, this.polymerEnergy + stats.polyRestore);
+
                         const isHead = (h.object.userData.hitPart === 'head');
                         const dmg = stats.damage * dmgMult * (isHead ? stats.critMult : 1.0);
                         const killed = this.damageAlien(alien, dmg, h.point, weaponCfg.color, isHead, stats.critMult, gameCtx);
@@ -818,6 +932,12 @@
                 if (o.ratio > 1.6) {
                     this._spawnShockwave(pos, o.blastRadius * 0.4, 0xfacc15, 0.28);
                 }
+            } else if (o.kind === 'black_hole') {
+                this.sound.playExplosion();
+                XB.events.emit('camera:shake', { intensity: 0.36 });
+                this._spawnParticles(pos, 0x67e8f9, 28, 15);
+                this._spawnShockwave(pos, o.blastRadius, 0x38bdf8, 0.48);
+                this._spawnShockwave(pos, o.blastRadius * 0.55, 0x0f172a, 0.36);
             } else {
                 this.sound.playExplosion();
                 XB.events.emit('camera:shake', { intensity: 0.28 * o.ratio });
@@ -855,6 +975,13 @@
                     const falloff = innerFull ? 1.0 : Math.max(minFalloff, 1 - d / (o.blastRadius + a.radius + 1));
                     if (o.kind === 'cryo') {
                         a.freezeTimer = Math.max(a.freezeTimer, a.cfg.isBoss ? 2.0 : 3.8);
+                    } else if (o.kind === 'black_hole') {
+                        const pullDir = pos.clone().sub(center).setY(0);
+                        const pd = pullDir.length();
+                        if (pd > 0.5) {
+                            a.knockVel.addScaledVector(pullDir.normalize(), a.cfg.isBoss ? 8 : 22);
+                        }
+                        a.shockTimer = Math.max(a.shockTimer, 2.8);
                     } else if (o.kind === 'polymer_sphere') {
                         const pushDir = center.clone().sub(pos).setY(0).normalize();
                         a.knockVel.addScaledVector(pushDir, 18 * Math.min(2.0, o.ratio));
@@ -1184,8 +1311,39 @@
             }
 
             if (this.polymerFireBuffTimer > 0) this.polymerFireBuffTimer = Math.max(0, this.polymerFireBuffTimer - dt);
+            if (this.overdriveTimer > 0) this.overdriveTimer = Math.max(0, this.overdriveTimer - dt);
             if (this.timeSlowTimer > 0) this.timeSlowTimer = Math.max(0, this.timeSlowTimer - dt);
             if (this.timeStopTimer > 0) this.timeStopTimer = Math.max(0, this.timeStopTimer - dt);
+
+            // Gravity Vortex Traps (pull & crush!)
+            for (let vi = this.vortexTraps.length - 1; vi >= 0; vi--) {
+                const v = this.vortexTraps[vi];
+                v.life -= dt;
+                v.tick += dt;
+                v.mesh.rotation.y += dt * 4.5;
+                if (v.tick >= 0.25) {
+                    v.tick = 0;
+                    for (let ai = this.enemies.aliens.length - 1; ai >= 0; ai--) {
+                        const a = this.enemies.aliens[ai];
+                        if (a.dying) continue;
+                        const dx = v.mesh.position.x - a.group.position.x;
+                        const dz = v.mesh.position.z - a.group.position.z;
+                        const d = Math.hypot(dx, dz);
+                        if (d <= v.radius) {
+                            if (d > 1.2) {
+                                a.knockVel.x += (dx / d) * (a.cfg.isBoss ? 4 : 11);
+                                a.knockVel.z += (dz / d) * (a.cfg.isBoss ? 4 : 11);
+                            }
+                            a.shockTimer = Math.max(a.shockTimer, 0.5);
+                            this.damageAlien(a, v.dmg * 0.28, a.group.position.clone().add(new THREE.Vector3(0, 1.3, 0)), 0x38bdf8, false, 1.75, gameCtx);
+                        }
+                    }
+                }
+                if (v.life <= 0) {
+                    this.scene.remove(v.mesh);
+                    this.vortexTraps.splice(vi, 1);
+                }
+            }
 
             // 1. Enemy Bullets & Grenades (CCD Anti-Tunneling, Stopped by Walls/Crafted Walls/Holo-Shields!)
             if (!this._vPlayerCenter) {
@@ -1380,6 +1538,23 @@
                     }
                 } else {
                     o.mesh.rotation.y += dt * 7;
+                }
+                if (o.kind === 'black_hole') {
+                    o.mesh.rotation.y += dt * 6;
+                    o.pullAcc = (o.pullAcc || 0) + dt;
+                    if (o.pullAcc >= 0.08) {
+                        o.pullAcc = 0;
+                        for (const a of this.enemies.aliens) {
+                            if (a.dying) continue;
+                            const dx = o.mesh.position.x - a.group.position.x;
+                            const dz = o.mesh.position.z - a.group.position.z;
+                            const d = Math.hypot(dx, dz);
+                            if (d < 10.5 && d > 1.2) {
+                                a.knockVel.x += (dx / d) * (a.cfg.isBoss ? 4 : 11);
+                                a.knockVel.z += (dz / d) * (a.cfg.isBoss ? 4 : 11);
+                            }
+                        }
+                    }
                 }
                 if (o.kind === 'polymer_sphere') {
                     o.mesh.rotation.x += dt * 5;

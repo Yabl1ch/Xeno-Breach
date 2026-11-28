@@ -33,6 +33,24 @@
                 costCoins: 85,
                 desc: '+22% урон и повышенная бронебойность.',
                 dmgMult: 1.22
+            },
+            {
+                id: 'cryo_diffuser',
+                slot: 'barrel',
+                name: 'Крио-Диффузор Ствола',
+                costCoins: 145,
+                desc: '+18% урон и замедление сервоприводов роботов при попадании.',
+                dmgMult: 1.18,
+                cryoHit: 1.3
+            },
+            {
+                id: 'titan_rifling',
+                slot: 'barrel',
+                name: 'Титановая Нарезка МК-II',
+                costCoins: 185,
+                desc: '+34% базовый урон и -18% разброс пуль.',
+                dmgMult: 1.34,
+                spreadMult: 0.82
             }
         ],
         mag: [
@@ -51,6 +69,24 @@
                 costCoins: 70,
                 desc: '-35% время перезарядки.',
                 reloadMult: 0.65
+            },
+            {
+                id: 'nanoloader',
+                slot: 'mag',
+                name: 'Нано-Автоподатчик',
+                costCoins: 155,
+                desc: '+65% обойма и -28% время перезарядки.',
+                ammoMult: 1.65,
+                reloadMult: 0.72
+            },
+            {
+                id: 'poly_shunt',
+                slot: 'mag',
+                name: 'Полимер-Шунт Обоймы',
+                costCoins: 180,
+                desc: '+25% обойма + попадания восстанавливают Полимер перчатки!',
+                ammoMult: 1.25,
+                polyRestore: 1.5
             }
         ],
         optic: [
@@ -70,6 +106,25 @@
                 desc: '+15% базовый урон и -20% разброс.',
                 dmgMult: 1.15,
                 spreadMult: 0.8
+            },
+            {
+                id: 'gyro_stabilizer',
+                slot: 'optic',
+                name: 'Гиро-Стабилизатор БХОП',
+                costCoins: 140,
+                desc: '-55% разброс на бегу и -40% отдача оружия.',
+                spreadMult: 0.45,
+                recoilMult: 0.6
+            },
+            {
+                id: 'ballistic_ai',
+                slot: 'optic',
+                name: 'Баллистик-ИИ «СПЕКТР»',
+                costCoins: 195,
+                desc: '+26% урон, +45% крит-бонус в голову и -30% разброс.',
+                dmgMult: 1.26,
+                critBonus: 0.45,
+                spreadMult: 0.7
             }
         ],
         core: [
@@ -88,6 +143,25 @@
                 costCoins: 105,
                 desc: '+12% урон + каждый 4-й выстрел создаёт плазменную вспышку по области!',
                 dmgMult: 1.12,
+                polyBurst: true
+            },
+            {
+                id: 'shock_core',
+                slot: 'core',
+                name: 'Шоковое Ядро «ВОЛЬТ»',
+                costCoins: 165,
+                desc: '+18% урон и электрошок целей (снижает их скорость и броню).',
+                dmgMult: 1.18,
+                shockHit: 1.4
+            },
+            {
+                id: 'void_core',
+                slot: 'core',
+                name: 'Сингулярный Заряд Ω',
+                costCoins: 225,
+                desc: '+30% урон, +12% скорострельность и плазмо-вспышка по области!',
+                dmgMult: 1.30,
+                rateMult: 0.88,
                 polyBurst: true
             }
         ]
@@ -428,6 +502,89 @@
             adsFov: 28,
             beamThickness: 0.125,
             moveMult: 0.86,
+            kind: 'hitscan'
+        },
+        {
+            id: 'plasma_shotgun',
+            name: 'ПЛАЗМО-ДРОБОВИК «ХИМЕРА-12»',
+            shortName: 'Химера-12',
+            note: 'Автоматический дробовик на 8 плазмо-дробин — косит рои, клокеров и танков!',
+            costCoins: 270,
+            starterSlot: -1,
+            damage: 25,
+            fireRate: 0.27,
+            maxAmmo: 18,
+            reloadTime: 1.45,
+            pellets: 8,
+            spread: 0.068,
+            color: 0x34d399,
+            auto: true,
+            recoil: 0.16,
+            beamThickness: 0.036,
+            moveMult: 1.0,
+            kind: 'hitscan'
+        },
+        {
+            id: 'ion_cannon',
+            name: 'ИОННАЯ ПУШКА «КВАНТ-Х»',
+            shortName: 'Квант-Х',
+            note: 'Пробивает энергощиты и камуфляж насквозь, сбивая защитные ауры!',
+            costCoins: 330,
+            starterSlot: -1,
+            damage: 310,
+            fireRate: 0.56,
+            maxAmmo: 10,
+            reloadTime: 1.45,
+            pellets: 1,
+            spread: 0.001,
+            color: 0x22d3ee,
+            auto: false,
+            recoil: 0.22,
+            piercing: true,
+            empWeapon: true,
+            beamThickness: 0.11,
+            moveMult: 0.98,
+            kind: 'hitscan'
+        },
+        {
+            id: 'singularity_launcher',
+            name: 'СИНГУЛЯРНЫЙ ГРАНАТОМЁТ «ГОРИЗОНТ»',
+            shortName: 'Горизонт',
+            note: 'Выпускает грави-сферу Чёрной Дыры: стягивает толпу роботов в точку и взрывает!',
+            costCoins: 410,
+            starterSlot: -1,
+            damage: 375,
+            fireRate: 0.88,
+            maxAmmo: 6,
+            reloadTime: 1.8,
+            pellets: 1,
+            spread: 0.006,
+            color: 0x67e8f9,
+            auto: false,
+            recoil: 0.28,
+            moveMult: 0.92,
+            kind: 'black_hole'
+        },
+        {
+            id: 'gauss_minigun',
+            name: 'ГАУСС-ПУЛЕМЁТ «АПОКАЛИПСИС»',
+            shortName: 'Апокалипсис',
+            note: 'Магнитный шквальный ротор с бронебойными рельсовыми зарядами для поздних волн!',
+            costCoins: 495,
+            starterSlot: -1,
+            damage: 39,
+            fireRate: 0.044,
+            maxAmmo: 240,
+            reloadTime: 2.1,
+            pellets: 1,
+            spread: 0.018,
+            color: 0xfde047,
+            auto: true,
+            recoil: 0.04,
+            piercing: true,
+            critBonus: 0.25,
+            beamThickness: 0.052,
+            moveMult: 0.78,
             kind: 'hitscan'
         }
     ];
@@ -802,6 +959,51 @@
             power: 95,
             costCrystals: 14,
             starterSlot: -1
+        },
+        {
+            id: 'orbital_strike',
+            name: 'ОРБИТАЛЬНЫЙ УДАР «МЕТЕОР»',
+            shortName: 'Орбита-Удар',
+            desc: 'Вызывает в точку прицела мощный орбитальный луч и сокрушительный взрыв по боссам!',
+            color: '#FACC15',
+            hex: 0xfacc15,
+            cooldown: 14.5,
+            energyCost: 34,
+            duration: 1.5,
+            radius: 14.5,
+            power: 440,
+            costCrystals: 15,
+            starterSlot: -1
+        },
+        {
+            id: 'vortex_trap',
+            name: 'ГРАВИ-ВОРОНКА «СИНГУЛЯРНОСТЬ»',
+            shortName: 'Воронка',
+            desc: 'Ставит в точке прицела 4.5с вихрь полимера, затягивающий и давящий отряды роботов!',
+            color: '#38BDF8',
+            hex: 0x38bdf8,
+            cooldown: 11.5,
+            energyCost: 28,
+            duration: 4.5,
+            radius: 14.0,
+            power: 55,
+            costCrystals: 13,
+            starterSlot: -1
+        },
+        {
+            id: 'nano_overdrive',
+            name: 'НАНО-ПЕРЕГРУЗКА «БЕРСЕРК»',
+            shortName: 'Берсерк',
+            desc: 'Мгновенно чинит +45 ОЗ/Щит, ускоряет стрельбу в 1.5x и усиливает урон на +35%!',
+            color: '#4ADE80',
+            hex: 0x4ade80,
+            cooldown: 15.0,
+            energyCost: 30,
+            duration: 7.5,
+            radius: 12.0,
+            power: 45,
+            costCrystals: 12,
+            starterSlot: -1
         }
     ];
 
@@ -988,6 +1190,48 @@
             color: 0x4ade80,
             isTurret: true,
             desc: 'Быстрая турель чисто за Полимер! Автоматически бьёт роботов плазмой 38с.'
+        },
+        {
+            id: 'tesla_tower',
+            name: 'ТЕСЛА-БАШНЯ «ШТОРМ»',
+            shortName: 'Тесла-Тур',
+            costCoins: 185,
+            costPoly: 0,
+            hp: 960,
+            permanent: true,
+            duration: Infinity,
+            color: 0x38bdf8,
+            isTurret: true,
+            turretKind: 'tesla',
+            desc: 'Постоянная электро-турель за монеты: бьёт цепной молнией сразу по 3 роботам и станит!'
+        },
+        {
+            id: 'mortar_turret',
+            name: 'АВТО-МОРТИРА «ГРАД»',
+            shortName: 'Мортира-Тур',
+            costCoins: 225,
+            costPoly: 0,
+            hp: 1080,
+            permanent: true,
+            duration: Infinity,
+            color: 0xfacc15,
+            isTurret: true,
+            turretKind: 'mortar',
+            desc: 'Постоянная арт-турель за монеты: накрывает плотные волны роботов фугасными снарядами по дуге!'
+        },
+        {
+            id: 'repair_beacon',
+            name: 'РЕМ-МАЯК «ОАЗИС»',
+            shortName: 'Рем-Маяк',
+            costCoins: 155,
+            costPoly: 0,
+            hp: 1120,
+            permanent: true,
+            duration: Infinity,
+            color: 0x34d399,
+            isTurret: true,
+            turretKind: 'repair',
+            desc: 'Постоянная станция за монеты: чинит ваши стены и турели вокруг и лечит игрока прямо в бою!'
         }
     ];
 
@@ -1031,6 +1275,27 @@
             dmg: 22,
             color: '#f97316',
             desc: 'Устанавливает автоматический пулемёт Гатлинга прямо поверх стены!'
+        },
+        {
+            id: 'laser_fence',
+            name: 'Силовая Колючка МК-II',
+            shortName: 'ЭМИ-Барьер',
+            unlockCoins: 145,
+            applyCoins: 40,
+            hpBonus: 360,
+            thornsDmg: 60,
+            color: '#22d3ee',
+            desc: '+360 ОЗ и высоковольтный ЭМИ-барьер на стене против таранов и прыгунов!'
+        },
+        {
+            id: 'repair_node',
+            name: 'Нано-Сварка Регенерации',
+            shortName: 'Нано-Ремонт',
+            unlockCoins: 165,
+            applyCoins: 50,
+            selfRegen: 28,
+            color: '#4ade80',
+            desc: 'Стена непрерывно самовосстанавливается на +28 ОЗ/с прямо посреди боя!'
         }
     ];
 
@@ -1112,7 +1377,7 @@
             coinsMin: 7,
             coinsMax: 11,
             crystalChance: 1.0,
-            crystalValue: 3
+            crystalValue: 4
         },
         brute: {
             label: 'Титан-Крушитель',
@@ -1137,7 +1402,7 @@
             coinsMin: 12,
             coinsMax: 18,
             crystalChance: 1.0,
-            crystalValue: 6
+            crystalValue: 8
         },
         spitter: {
             label: 'Плазма-Стрелок',
@@ -1161,7 +1426,7 @@
             coinsMin: 5,
             coinsMax: 8,
             crystalChance: 1.0,
-            crystalValue: 2
+            crystalValue: 3
         },
         sniper: {
             label: 'Снайпер-Дрон «ОСА»',
@@ -1186,7 +1451,7 @@
             coinsMin: 7,
             coinsMax: 11,
             crystalChance: 1.0,
-            crystalValue: 3
+            crystalValue: 4
         },
         grenadier: {
             label: 'Арт-Гренадёр «МОРТИРА»',
@@ -1211,7 +1476,7 @@
             coinsMin: 8,
             coinsMax: 12,
             crystalChance: 1.0,
-            crystalValue: 4
+            crystalValue: 5
         },
         overlord: {
             label: 'АЛЬФА-ТИТАН «ГОЛИАФ»',
@@ -1237,7 +1502,7 @@
             coinsMin: 35,
             coinsMax: 50,
             crystalChance: 1.0,
-            crystalValue: 18
+            crystalValue: 24
         },
         gunner: {
             label: 'Штурмовик «ГАТЛИНГ»',
@@ -1267,7 +1532,7 @@
             coinsMin: 8,
             coinsMax: 12,
             crystalChance: 1.0,
-            crystalValue: 4
+            crystalValue: 5
         },
         heavy_gunner: {
             label: 'Подавитель «ВУЛКАН-МГ»',

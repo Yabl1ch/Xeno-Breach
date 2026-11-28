@@ -26,6 +26,8 @@
             this.minigunBarrelCluster = null;
             this.minigunHeatGlow = null;
             this.vulcanBarrelCluster = null;
+            this.gaussBarrelCluster = null;
+            this.bhCoreOrb = null;
             this.polyCoreOrb = null;
             this.polyRings = [];
             this.flamerPilot = null;
@@ -420,6 +422,74 @@
                 this.weaponMags[15] = mag;
             }
 
+            // 16: plasma_shotgun ("ПЛАЗМО-ДРОБОВИК ХИМЕРА-12")
+            {
+                const g = makeWeaponGroup();
+                const em = new THREE.MeshBasicMaterial({ color: 0x34d399 });
+                addMesh(g, new THREE.BoxGeometry(0.15, 0.145, 0.50), darkAlloy, 0, 0, -0.02);
+                addMesh(g, new THREE.BoxGeometry(0.12, 0.04, 0.42), gunSteel, 0, 0.085, -0.12);
+                [-0.036, 0.036].forEach(bx => {
+                    addMesh(g, new THREE.CylinderGeometry(0.028, 0.028, 0.42, 10), warmSteel, bx, 0.025, -0.36, Math.PI / 2);
+                });
+                addMesh(g, new THREE.BoxGeometry(0.16, 0.028, 0.34), em, 0, 0.045, -0.16);
+                const drumMag = addMesh(g, new THREE.CylinderGeometry(0.085, 0.085, 0.12, 14), gunSteel, 0, -0.12, -0.08, Math.PI / 2);
+                this.weaponMags[16] = drumMag;
+            }
+
+            // 17: ion_cannon ("ИОННАЯ ПУШКА КВАНТ-Х")
+            {
+                const g = makeWeaponGroup();
+                const cy = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
+                addMesh(g, new THREE.BoxGeometry(0.13, 0.14, 0.54), darkAlloy, 0, 0, 0);
+                addMesh(g, new THREE.BoxGeometry(0.026, 0.046, 0.66), gunSteel, -0.045, 0.03, -0.45);
+                addMesh(g, new THREE.BoxGeometry(0.026, 0.046, 0.66), gunSteel, 0.045, 0.03, -0.45);
+                addMesh(g, new THREE.CylinderGeometry(0.024, 0.024, 0.64, 10), cy, 0, 0.03, -0.46, Math.PI / 2);
+                for (let k = 0; k < 3; k++) {
+                    addMesh(g, new THREE.TorusGeometry(0.068, 0.01, 6, 16), cy, 0, 0.03, -0.26 - k * 0.14);
+                }
+            }
+
+            // 18: singularity_launcher ("СИНГУЛЯРНЫЙ ГРАНАТОМЁТ ГОРИЗОНТ")
+            {
+                const g = makeWeaponGroup();
+                const cy = new THREE.MeshBasicMaterial({ color: 0x67e8f9 });
+                addMesh(g, new THREE.BoxGeometry(0.18, 0.17, 0.52), darkAlloy, 0, 0, 0);
+                addMesh(g, new THREE.BoxGeometry(0.20, 0.04, 0.40), gunSteel, 0, 0.095, -0.14);
+                addMesh(g, new THREE.CylinderGeometry(0.072, 0.076, 0.44, 14), gunSteel, 0, 0.02, -0.36, Math.PI / 2);
+                addMesh(g, new THREE.TorusGeometry(0.095, 0.016, 6, 18), cy, 0, 0.02, -0.52);
+                addMesh(g, new THREE.TorusGeometry(0.088, 0.012, 6, 18), warmSteel, 0, 0.02, -0.34);
+                addMesh(g, new THREE.CylinderGeometry(0.022, 0.022, 0.34, 8), cy, -0.10, 0.02, -0.20, Math.PI / 2);
+                addMesh(g, new THREE.CylinderGeometry(0.022, 0.022, 0.34, 8), cy, 0.10, 0.02, -0.20, Math.PI / 2);
+                this.bhCoreOrb = addMesh(g, new THREE.OctahedronGeometry(0.048, 1), cy, 0, 0.02, -0.60);
+            }
+
+            // 19: gauss_minigun ("ГАУСС-ПУЛЕМЁТ АПОКАЛИПСИС")
+            {
+                const g = makeWeaponGroup();
+                const goldMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
+                addMesh(g, new THREE.BoxGeometry(0.24, 0.24, 0.52), darkAlloy, 0, -0.04, 0.02);
+                addMesh(g, new THREE.BoxGeometry(0.26, 0.05, 0.34), gunSteel, 0, 0.09, -0.06);
+                addMesh(g, new THREE.BoxGeometry(0.28, 0.18, 0.04), gunSteel, 0, 0.05, -0.22);
+                addMesh(g, new THREE.BoxGeometry(0.18, 0.036, 0.36), goldMat, 0, 0.105, -0.06);
+                addMesh(g, new THREE.BoxGeometry(0.06, 0.12, 0.18), warmSteel, -0.09, -0.09, -0.04, 0, 0, 0.3);
+                const drum = addMesh(g, new THREE.CylinderGeometry(0.13, 0.13, 0.28, 14), bronzeTrim, -0.14, -0.15, -0.04, 0, 0, Math.PI / 2);
+                this.weaponMags[19] = drum;
+
+                this.gaussBarrelCluster = new THREE.Group();
+                this.gaussBarrelCluster.position.set(0, -0.02, -0.52);
+                const gbGeo = new THREE.BoxGeometry(0.028, 0.028, 0.80);
+                for (let i = 0; i < 6; i++) {
+                    const ang = (i / 6) * Math.PI * 2;
+                    const bar = new THREE.Mesh(gbGeo, i % 2 === 0 ? warmSteel : darkAlloy);
+                    bar.position.set(Math.cos(ang) * 0.072, Math.sin(ang) * 0.072, 0);
+                    this.gaussBarrelCluster.add(bar);
+                }
+                const gRing = new THREE.Mesh(new THREE.TorusGeometry(0.092, 0.018, 6, 16), goldMat);
+                gRing.position.z = -0.34;
+                this.gaussBarrelCluster.add(gRing);
+                g.add(this.gaussBarrelCluster);
+            }
+
             // Build Dynamic Visible 3D Attachment Sub-Meshes for EACH Weapon
             const attAlloy = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.9, roughness: 0.2 });
             const attGlow = new THREE.MeshBasicMaterial({ color: 0x67e8f9 });
@@ -572,7 +642,7 @@
             if (weaponCfg.id === 'awp_arctic' || weaponCfg.id === 'barrett_m82') {
                 this.shotgunPumpAnim = 0.85;
             }
-            if (weaponCfg.id === 'minigun' || weaponCfg.id === 'vulcan_gatling') {
+            if (weaponCfg.id === 'minigun' || weaponCfg.id === 'vulcan_gatling' || weaponCfg.id === 'gauss_minigun') {
                 this.minigunSpin = 42;
                 this.minigunHeat = Math.min(1, this.minigunHeat + 0.045);
             }
@@ -711,10 +781,11 @@
                     nose.position.z = -0.5 + plunge + Math.sin(tNow * 1.5 + idx) * 0.004;
                 });
             }
-            if (this.minigunBarrelCluster || this.vulcanBarrelCluster) {
+            if (this.minigunBarrelCluster || this.vulcanBarrelCluster || this.gaussBarrelCluster) {
                 if (this.minigunSpin > 0) {
                     if (this.minigunBarrelCluster) this.minigunBarrelCluster.rotation.z += this.minigunSpin * dt;
                     if (this.vulcanBarrelCluster) this.vulcanBarrelCluster.rotation.z += this.minigunSpin * 1.25 * dt;
+                    if (this.gaussBarrelCluster) this.gaussBarrelCluster.rotation.z += this.minigunSpin * 1.35 * dt;
                     this.minigunSpin = Math.max(0, this.minigunSpin - dt * 34);
                 }
                 this.minigunHeat = Math.max(0, this.minigunHeat - dt * 0.25);
@@ -722,6 +793,11 @@
                     this.minigunHeatGlow.material.opacity = 0.1 + this.minigunHeat * 0.68;
                     this.minigunHeatGlow.material.color.setHex(this.minigunHeat > 0.65 ? 0xfde047 : 0xf97316);
                 }
+            }
+            if (this.bhCoreOrb && curWeapon.id === 'singularity_launcher') {
+                this.bhCoreOrb.rotation.y += dt * 6.0;
+                this.bhCoreOrb.rotation.x += dt * 4.5;
+                this.bhCoreOrb.scale.setScalar(0.9 + Math.sin(tNow * 3.0) * 0.16);
             }
             if (this.polyCoreOrb && curWeapon.id === 'polymer_beam') {
                 const infScale = isCharging

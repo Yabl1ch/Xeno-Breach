@@ -309,10 +309,10 @@
             this.sound.playBuildPlace();
 
             if (bp.isTurret) {
-                const kind = bp.id === 'gatling_turret' ? 'gatling' : 'polymer';
+                const kind = bp.turretKind || (bp.id === 'gatling_turret' ? 'gatling' : 'polymer');
                 const dur = bp.permanent ? Infinity : bp.duration;
                 this.spawnTurret(kind, pose.x, pose.y, pose.z, dur, gameCtx, null, Boolean(bp.permanent));
-                gameCtx.showToast(`СОЗДАНО${bp.permanent ? ' (ПОСТОЯННО)' : ''}: ${bp.shortName}`, bp.id === 'gatling_turret' ? '#f97316' : '#4ade80');
+                gameCtx.showToast(`СОЗДАНО${bp.permanent ? ' (ПОСТОЯННО)' : ''}: ${bp.shortName}`, kind === 'gatling' ? '#f97316' : (kind === 'tesla' ? '#38bdf8' : (kind === 'mortar' ? '#facc15' : '#4ade80')));
                 return true;
             }
 
@@ -762,21 +762,30 @@
             }
 
             gameCtx.spendResources(cfg.applyCoins, 0);
-            st.attachments.add(attId);
+            this._applyWallAttachmentMod(st, attId, gameCtx);
             this.sound.playBuildUpgrade();
+            gameCtx.showToast(`УСТАНОВЛЕН ОБВЕС: ${cfg.name}`, cfg.color);
+            return true;
+        }
 
-            if (attId === 'armor_plate') {
-                st.maxHp += cfg.hpBonus;
-                st.hp += cfg.hpBonus;
-                st.baseMat.color.setHex(0x334155);
+        _applyWallAttachmentMod(st, attId, gameCtx) {
+            const cfg = XB.WALL_ATTACHMENTS.find(a => a.id === attId);
+            if (!cfg || st.attachments.has(attId)) return;
+            st.attachments.add(attId);
+
+            if (attId === 'armor_plate' || attId === 'laser_fence') {
+                st.maxHp += (cfg.hpBonus || 0);
+                st.hp += (cfg.hpBonus || 0);
+                if (attId === 'armor_plate') st.baseMat.color.setHex(0x334155);
                 const plate = new THREE.Mesh(
-                    new THREE.BoxGeometry(4.75, 0.55, 1.05),
-                    new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.9, roughness: 0.2 })
+                    new THREE.BoxGeometry(4.75, attId === 'laser_fence' ? 0.35 : 0.55, 1.05),
+                    new THREE.MeshStandardMaterial({ color: attId === 'laser_fence' ? 0x22d3ee : 0xfacc15, metalness: 0.9, roughness: 0.2 })
                 );
-                plate.position.y = st.height * 0.48;
+                plate.position.y = attId === 'laser_fence' ? st.height + 0.22 : st.height * 0.48;
                 st.group.add(plate);
-            } else if (attId === 'shock_spikes') {
-                const spikeMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+            }
+            if (attId === 'shock_spikes' || attId === 'laser_fence') {
+                const spikeMat = new THREE.MeshBasicMaterial({ color: attId === 'laser_fence' ? 0x22d3ee : 0x38bdf8 });
                 for (let sx = -1.8; sx <= 1.8; sx += 0.72) {
                     [-0.52, 0.52].forEach(sz => {
                         const sp = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.55, 5), spikeMat);
@@ -815,20 +824,24 @@
             } else if (attId === 'wall_gatling') {
                 const tObj = this.spawnTurret('gatling_mini', st.x, st.y + st.height, st.z, 9999, gameCtx);
                 st.mountedTurret = tObj;
+            } else if (attId === 'repair_node') {
+                const coil = new THREE.Mesh(
+                    new THREE.TorusGeometry(0.55, 0.08, 6, 16),
+                    new THREE.MeshBasicMaterial({ color: 0x4ade80 })
+                );
+                coil.position.set(0, st.height * 0.65, 0);
+                st.group.add(coil);
             }
-
-            gameCtx.showToast(`УСТАНОВЛЕН ОБВЕС: ${cfg.name}`, cfg.color);
-            return true;
         }
 
         damageStructure(struct, damage, attacker, combatCtx) {
             if (!struct || struct.hp <= 0) return false;
             struct.hp -= damage;
 
-            if (attacker && (struct.attachments.has('shock_spikes') || struct.isSpikeTrap)) {
+            if (attacker && (struct.attachments.has('shock_spikes') || struct.attachments.has('laser_fence') || struct.isSpikeTrap)) {
                 attacker.shockTimer = Math.max(attacker.shockTimer, 1.8);
                 const hitPt = attacker.group.position.clone().add(new THREE.Vector3(0, 1.4, 0));
-                const spikeDmg = struct.attachments.has('shock_spikes') ? 42 : 32;
+                const spikeDmg = struct.attachments.has('laser_fence') ? 60 : (struct.attachments.has('shock_spikes') ? 42 : 32);
                 if (typeof combatCtx.onDamageAlien === 'function') {
                     combatCtx.onDamageAlien(attacker, spikeDmg, hitPt, 0x38bdf8, false);
                 } else if (combatCtx.combat && typeof combatCtx.combat.damageAlien === 'function') {
@@ -926,17 +939,21 @@
         spawnTurret(kind, x, y, z, duration, gameCtx, customStats = null, isPermanent = false) {
             const isGatling = (kind === 'gatling' || kind === 'gatling_mini');
             const isMini = (kind === 'gatling_mini');
+            const isTesla = (kind === 'tesla');
+            const isMortar = (kind === 'mortar');
+            const isRepair = (kind === 'repair');
             const permanent = Boolean(isPermanent || isMini || !Number.isFinite(duration));
+            const accentHex = isGatling ? 0xf97316 : (isTesla ? 0x38bdf8 : (isMortar ? 0xfacc15 : (isRepair ? 0x34d399 : 0x4ade80)));
             const group = new THREE.Group();
             group.position.set(x, y, z);
 
             const steelMat = this._tMat('steel', () => new THREE.MeshStandardMaterial({ color: 0x0f1f18, metalness: 0.85, roughness: 0.26 }));
-            const bodyMat = this._tMat('body_' + isGatling, () => new THREE.MeshStandardMaterial({
-                color: isGatling ? 0x2a1d12 : 0x133829,
+            const bodyMat = this._tMat('body_' + kind, () => new THREE.MeshStandardMaterial({
+                color: isGatling ? 0x2a1d12 : (isTesla ? 0x0c2438 : (isMortar ? 0x2c220a : 0x133829)),
                 metalness: 0.72,
                 roughness: 0.34
             }));
-            const glowMat = this._tMat('glow_' + isGatling, () => new THREE.MeshBasicMaterial({ color: isGatling ? 0xf97316 : 0x4ade80 }));
+            const glowMat = this._tMat('glow_' + accentHex, () => new THREE.MeshBasicMaterial({ color: accentHex }));
 
             // Heavy tripod legs + stabilizer feet + armored collar
             const legGeo = this._tGeo('tLeg', () => new THREE.BoxGeometry(0.14, 0.95, 0.18));
@@ -1031,21 +1048,33 @@
             hpBg.position.set(0, 2.05, 0);
             const hpFill = new THREE.Mesh(
                 this._tGeo('tHpFill', () => new THREE.BoxGeometry(1.08, 0.08, 0.1)),
-                new THREE.MeshBasicMaterial({ color: isGatling ? 0xf97316 : 0x4ade80 })
+                new THREE.MeshBasicMaterial({ color: accentHex })
             );
             hpFill.position.set(0, 2.05, 0);
             group.add(hpBg, hpFill);
 
             this.scene.add(group);
 
-            const dmg = customStats ? customStats.damage : (isGatling ? (isMini ? 20 : 28) : 32);
-            const fireInterval = customStats ? customStats.fireRate : (isGatling ? (isMini ? 0.115 : 0.075) : 0.26);
-            const range = customStats ? customStats.range : (isGatling ? 46 : 38);
-            const baseHp = isGatling ? 760 : 380;
+            const dmg = customStats ? customStats.damage
+                : (isGatling ? (isMini ? 20 : 28)
+                    : (isTesla ? 42
+                        : (isMortar ? 115
+                            : (isRepair ? 0 : 32))));
+            const fireInterval = customStats ? customStats.fireRate
+                : (isGatling ? (isMini ? 0.115 : 0.075)
+                    : (isTesla ? 0.42
+                        : (isMortar ? 1.55
+                            : (isRepair ? 0.85 : 0.26))));
+            const range = customStats ? customStats.range
+                : (isGatling ? 46 : (isTesla ? 34 : (isMortar ? 62 : (isRepair ? 14 : 38))));
+            const baseHp = isRepair ? 1120 : (isMortar ? 1080 : (isTesla ? 960 : (isGatling ? 760 : 380)));
 
             const tObj = {
                 kind,
                 isGatling,
+                isTesla,
+                isMortar,
+                isRepair,
                 permanent,
                 group,
                 headPivot,
@@ -1065,7 +1094,7 @@
                 range,
                 spinVel: 0,
                 recoilOffset: 0,
-                color: isGatling ? 0xf97316 : 0x4ade80,
+                color: accentHex,
                 box: null
             };
 
@@ -1116,6 +1145,33 @@
                 }
 
                 headOrigin.set(t.x, t.y + 1.35, t.z);
+
+                // Repair Beacon ("ОАЗИС"): heals player & auto-repairs nearby structures and turrets in combat!
+                if (t.isRepair) {
+                    t.headPivot.rotation.y += dt * 1.6;
+                    t.fireTimer -= dt;
+                    const pDist = Math.hypot(t.x - gameCtx.playerPos.x, t.z - gameCtx.playerPos.z);
+                    if (pDist < t.range && Math.abs(t.y - gameCtx.playerPos.y) < 5.0) {
+                        gameCtx.restoreHpAndShield(7 * dt, 9 * dt);
+                    }
+                    if (t.fireTimer <= 0) {
+                        t.fireTimer = t.fireInterval;
+                        for (const st of this.structures) {
+                            if (st.hp > 0 && st.hp < st.maxHp && Math.hypot(st.x - t.x, st.z - t.z) <= t.range + 2) {
+                                st.hp = Math.min(st.maxHp, st.hp + 45);
+                            }
+                        }
+                        for (const allyT of this.turrets) {
+                            if (allyT !== t && allyT.hp > 0 && allyT.hp < allyT.maxHp && Math.hypot(allyT.x - t.x, allyT.z - t.z) <= t.range + 2) {
+                                allyT.hp = Math.min(allyT.maxHp, allyT.hp + 38);
+                                if (allyT.hpFill && allyT.maxHp > 0) {
+                                    allyT.hpFill.scale.set(Math.max(0.02, allyT.hp / allyT.maxHp), 1, 1);
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
 
                 // Acquire nearest visible live alien (throttled LOS scan for late-wave FPS)
                 t._scanTimer = (t._scanTimer || 0) - dt;
@@ -1170,14 +1226,48 @@
                         t.fireTimer = t.fireInterval;
                         t.recoilOffset = t.isGatling ? 0.08 : 0.14;
                         muzzleWorld.set(0, 0, 1.05).applyMatrix4(t.headPivot.matrixWorld);
-                        combat._spawnTracer(muzzleWorld, aCenter, t.color, t.isGatling ? 0.045 : 0.075);
-                        if (!t.isGatling) {
-                            target.shockTimer = Math.max(target.shockTimer, 0.45);
+                        if (t.isMortar) {
+                            combat._spawnShockwave(aCenter, 6.5, t.color, 0.34);
+                            combat._spawnParticles(aCenter, t.color, 14, 10);
+                            combat._spawnTracer(muzzleWorld, aCenter, t.color, 0.12);
+                            for (let bi = this.enemies.aliens.length - 1; bi >= 0; bi--) {
+                                const splashA = this.enemies.aliens[bi];
+                                if (splashA.dying) continue;
+                                const sp = splashA.group.position;
+                                if (Math.hypot(sp.x - aCenter.x, sp.z - aCenter.z) <= 6.5 + splashA.radius) {
+                                    combat.damageAlien(splashA, t.damage, sp.clone().add(new THREE.Vector3(0, 1.3, 0)), t.color, false, 1.75, gameCtx);
+                                }
+                            }
+                        } else if (t.isTesla) {
+                            combat._spawnTracer(muzzleWorld, aCenter, t.color, 0.085);
+                            target.shockTimer = Math.max(target.shockTimer, 1.35);
+                            if (!target.aggroTurret || target.aggroTurret.hp <= 0) target.aggroTurret = t;
+                            combat.damageAlien(target, t.damage, aCenter, t.color, false, 1.75, gameCtx);
+                            let prevChain = aCenter;
+                            let chains = 0;
+                            for (let ci = this.enemies.aliens.length - 1; ci >= 0 && chains < 2; ci--) {
+                                const ca = this.enemies.aliens[ci];
+                                if (ca === target || ca.dying) continue;
+                                const cp = ca.group.position;
+                                if (Math.hypot(cp.x - prevChain.x, cp.z - prevChain.z) <= 13.0) {
+                                    const cCenter = cp.clone().add(new THREE.Vector3(0, 1.3 * ca.baseScale, 0));
+                                    combat._spawnTracer(prevChain, cCenter, t.color, 0.065);
+                                    ca.shockTimer = Math.max(ca.shockTimer, 1.0);
+                                    combat.damageAlien(ca, Math.round(t.damage * 0.78), cCenter, t.color, false, 1.75, gameCtx);
+                                    prevChain = cCenter;
+                                    chains++;
+                                }
+                            }
+                        } else {
+                            combat._spawnTracer(muzzleWorld, aCenter, t.color, t.isGatling ? 0.045 : 0.075);
+                            if (!t.isGatling) {
+                                target.shockTimer = Math.max(target.shockTimer, 0.45);
+                            }
+                            if (!target.aggroTurret || target.aggroTurret.hp <= 0) {
+                                target.aggroTurret = t;
+                            }
+                            combat.damageAlien(target, t.damage, aCenter, t.color, false, 1.75, gameCtx);
                         }
-                        if (!target.aggroTurret || target.aggroTurret.hp <= 0) {
-                            target.aggroTurret = t;
-                        }
-                        combat.damageAlien(target, t.damage, aCenter, t.color, false, 1.75, gameCtx);
                         if (headOrigin.distanceTo(gameCtx.playerPos) < 42) {
                             this.sound.playTurretShot(t.isGatling);
                         }
@@ -1197,7 +1287,7 @@
                 }
             }
 
-            // Crafted Wall Holo-Shield Regeneration & Visual Pulse
+            // Crafted Wall Holo-Shield & Nano-Repair Regeneration
             for (const st of this.structures) {
                 if (st.attachments.has('shield_screen')) {
                     const d = Math.hypot(st.x - gameCtx.playerPos.x, st.z - gameCtx.playerPos.z);
@@ -1205,7 +1295,82 @@
                         gameCtx.restoreShieldSilent(9 * dt);
                     }
                 }
+                if (st.attachments.has('repair_node') && st.hp > 0 && st.hp < st.maxHp) {
+                    st.hp = Math.min(st.maxHp, st.hp + 28 * dt);
+                }
             }
+        }
+
+        exportState() {
+            return {
+                wallHpLvl: this.wallHpLvl,
+                maxTurrets: this.maxTurrets,
+                selectedBlueprintIdx: this.selectedBlueprintIdx,
+                selectedAttachmentId: this.selectedAttachmentId,
+                unlockedWallAttachments: Array.from(this.unlockedWallAttachments),
+                structures: this.structures.map(st => ({
+                    type: st.type,
+                    x: Math.round(st.x * 100) / 100,
+                    y: Math.round(st.y * 100) / 100,
+                    z: Math.round(st.z * 100) / 100,
+                    rotIdx: st.rotIdx,
+                    hp: Math.round(st.hp),
+                    attachments: Array.from(st.attachments)
+                })),
+                turrets: this.turrets
+                    .filter(t => t.permanent && t.kind !== 'gatling_mini' && t.hp > 0)
+                    .map(t => ({
+                        kind: t.kind,
+                        x: Math.round(t.x * 100) / 100,
+                        y: Math.round(t.y * 100) / 100,
+                        z: Math.round(t.z * 100) / 100,
+                        hp: Math.round(t.hp)
+                    }))
+            };
+        }
+
+        restoreState(data, gameCtx) {
+            if (!data) return;
+            this.reset();
+            this.wallHpLvl = Math.max(1, Number(data.wallHpLvl) || 1);
+            this.maxTurrets = Math.max(4, Math.min(10, Number(data.maxTurrets) || 4));
+            this.selectedBlueprintIdx = Math.max(0, Math.min(XB.BUILD_BLUEPRINTS.length - 1, Number(data.selectedBlueprintIdx) || 0));
+            if (data.selectedAttachmentId) this.selectedAttachmentId = data.selectedAttachmentId;
+            if (Array.isArray(data.unlockedWallAttachments)) {
+                this.unlockedWallAttachments = new Set(data.unlockedWallAttachments);
+            }
+            if (Array.isArray(data.structures)) {
+                for (const s of data.structures) {
+                    const bp = XB.BUILD_BLUEPRINTS.find(b => b.id === s.type);
+                    if (!bp) continue;
+                    const rotIdx = ((Number(s.rotIdx) || 0) % 4 + 4) % 4;
+                    this._buildFortStructure(bp, s.x, s.y, s.z, rotIdx, rotIdx * (Math.PI / 2));
+                    const st = this.structures[this.structures.length - 1];
+                    if (st) {
+                        if (Array.isArray(s.attachments)) {
+                            for (const attId of s.attachments) {
+                                this._applyWallAttachmentMod(st, attId, gameCtx);
+                            }
+                        }
+                        if (Number.isFinite(s.hp) && s.hp > 0) {
+                            st.hp = Math.min(st.maxHp, s.hp);
+                        }
+                    }
+                }
+            }
+            if (Array.isArray(data.turrets)) {
+                for (const t of data.turrets) {
+                    if (!t || !t.kind) continue;
+                    const tObj = this.spawnTurret(t.kind, t.x, t.y, t.z, Infinity, gameCtx, null, true);
+                    if (tObj && Number.isFinite(t.hp) && t.hp > 0) {
+                        tObj.hp = Math.min(tObj.maxHp, t.hp);
+                        if (tObj.hpFill && tObj.maxHp > 0) {
+                            tObj.hpFill.scale.set(Math.max(0.02, tObj.hp / tObj.maxHp), 1, 1);
+                        }
+                    }
+                }
+            }
+            this.map.refreshNavWithDynamics();
         }
     }
 

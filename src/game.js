@@ -30,6 +30,9 @@
             this.armorPlateLvl = 0;
             this.armorCapLvl = 0;
             this.armorServoLvl = 0;
+            this.coinDmgLvl = 0;
+            this.coinArmorLvl = 0;
+            this._autoSaveTimer = 12;
 
             this.hp = 100;
             this.shield = 90;
@@ -106,6 +109,7 @@
             this._bindEvents();
             this._subscribeBus();
             this.ui.syncHUD();
+            if (this.ui.refreshSaveMenuUI) this.ui.refreshSaveMenuUI();
 
             global.__XB_GAME__ = this;
         }
@@ -165,9 +169,10 @@
             const servoMult = 1 + this.armorServoLvl * 0.04;
             return {
                 ...base,
-                maxHp: base.maxHp + this.armorPlateLvl * 25,
-                maxShield: base.maxShield + this.armorCapLvl * 25,
+                maxHp: base.maxHp + this.armorPlateLvl * 25 + this.coinArmorLvl * 35,
+                maxShield: base.maxShield + this.armorCapLvl * 25 + this.coinArmorLvl * 35,
                 shieldRegenRate: base.shieldRegenRate * (1 + this.armorCapLvl * 0.1),
+                weaponDmgMult: (base.weaponDmgMult || 1.0) * (1 + this.coinDmgLvl * 0.07),
                 speedMult: base.speedMult * servoMult,
                 airAccelMult: base.airAccelMult * servoMult,
                 bhopMaxSpeed: Math.round(base.bhopMaxSpeed * servoMult * 10) / 10
@@ -292,7 +297,8 @@
                     if (this.building.buildMode) {
                         const bpKeyMap = {
                             Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Digit5: 4,
-                            Digit6: 5, Digit7: 6, Digit8: 7, Digit9: 8, Digit0: 9, Minus: 10
+                            Digit6: 5, Digit7: 6, Digit8: 7, Digit9: 8, Digit0: 9,
+                            Minus: 10, Equal: 11, BracketLeft: 12, BracketRight: 13
                         };
                         if (bpKeyMap[e.code] !== undefined) {
                             this.building.selectBlueprint(bpKeyMap[e.code]);
@@ -429,7 +435,9 @@
 
                 if (e.button === 0) {
                     if (this.building.buildMode) {
-                        this.building.tryPlaceCurrentBlueprint(this.player.pos, this.getCombatContext());
+                        if (this.building.tryPlaceCurrentBlueprint(this.player.pos, this.getCombatContext())) {
+                            this.saveProgress(true);
+                        }
                         this.ui.syncHUD();
                         return;
                     }
@@ -474,11 +482,34 @@
             this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
             document.getElementById('btn-start').addEventListener('click', () => this.startGame());
+            const btnContinue = document.getElementById('btn-continue');
+            if (btnContinue) btnContinue.addEventListener('click', () => this.continueSavedGame());
             document.getElementById('btn-resume').addEventListener('click', () => this.resumeGame());
+            const btnSaveMenu = document.getElementById('btn-save-menu');
+            if (btnSaveMenu) btnSaveMenu.addEventListener('click', () => {
+                this.saveProgress(false);
+                this.state = 'MENU';
+                this.ui.pauseScreen.classList.add('hidden');
+                this.ui.hud.style.display = 'none';
+                this.ui.crosshair.style.display = 'none';
+                this.ui.startScreen.classList.remove('hidden');
+                if (this.ui.refreshSaveMenuUI) this.ui.refreshSaveMenuUI();
+            });
             document.getElementById('btn-restart').addEventListener('click', () => this.startGame());
             document.getElementById('btn-restart-pause').addEventListener('click', () => this.startGame());
             document.getElementById('btn-pause').addEventListener('click', () => { if (this.state === 'PLAYING') this.pauseGame(); });
             document.getElementById('btn-shop').addEventListener('click', () => { if (this.state === 'PLAYING') this.openShop(); });
+
+            const persistOnExit = () => {
+                if (this.state === 'PLAYING' || this.state === 'SHOP' || this.state === 'PAUSED') {
+                    this.saveProgress(true);
+                }
+            };
+            global.addEventListener('beforeunload', persistOnExit);
+            global.addEventListener('pagehide', persistOnExit);
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'hidden') persistOnExit();
+            });
             document.getElementById('btn-sound').addEventListener('click', () => {
                 const muted = this.sound.toggleMute();
                 document.getElementById('icon-sound-on').style.display = muted ? 'none' : 'inline';
@@ -584,6 +615,8 @@
             this.armorPlateLvl = 0;
             this.armorCapLvl = 0;
             this.armorServoLvl = 0;
+            this.coinDmgLvl = 0;
+            this.coinArmorLvl = 0;
             const armor = this.getEffectiveArmor();
             this.hp = armor.maxHp;
             this.shield = armor.maxShield;
@@ -637,8 +670,242 @@
             this._startWave(1);
         }
 
+        // =====================================================================
+        // PERSISTENCE: LOCALSTORAGE AUTO-SAVE & LIFETIME RECORDS (WORKS ON GITHUB PAGES!)
+        // =====================================================================
+        _storageGet(key) {
+            try {
+                return global.localStorage ? global.localStorage.getItem(key) : null;
+            } catch (err) {
+                XB.log.warn('Save', 'localStorage read failed', err);
+                return null;
+            }
+        }
+
+        _storageSet(key, val) {
+            try {
+                if (global.localStorage) global.localStorage.setItem(key, val);
+                return true;
+            } catch (err) {
+                XB.log.warn('Save', 'localStorage write failed', err);
+                return false;
+            }
+        }
+
+        _storageRemove(key) {
+            try {
+                if (global.localStorage) global.localStorage.removeItem(key);
+            } catch (err) {
+                XB.log.warn('Save', 'localStorage remove failed', err);
+            }
+        }
+
+        getMetaRecords() {
+            const raw = this._storageGet('xeno_breach_meta_v1');
+            const fallback = { bestScore: 0, bestWave: 1, bestKills: 0, totalRuns: 0, totalKills: 0 };
+            if (!raw) return fallback;
+            try {
+                const parsed = JSON.parse(raw);
+                return { ...fallback, ...(parsed || {}) };
+            } catch (err) {
+                XB.log.warn('Save', 'Corrupt meta records reset', err);
+                return fallback;
+            }
+        }
+
+        _commitMetaRecords(countAsCompletedRun = false) {
+            const meta = this.getMetaRecords();
+            meta.bestScore = Math.max(meta.bestScore || 0, this.score || 0);
+            meta.bestWave = Math.max(meta.bestWave || 1, this.wave || 1);
+            meta.bestKills = Math.max(meta.bestKills || 0, this.kills || 0);
+            if (countAsCompletedRun) {
+                meta.totalRuns = (meta.totalRuns || 0) + 1;
+                meta.totalKills = (meta.totalKills || 0) + (this.kills || 0);
+            }
+            this._storageSet('xeno_breach_meta_v1', JSON.stringify(meta));
+            return meta;
+        }
+
+        exportRunSnapshot() {
+            return {
+                version: 1,
+                savedAt: Date.now(),
+                wave: this.wave,
+                waveState: this.waveState === 'INTERMISSION' ? 'INTERMISSION' : 'COMBAT',
+                score: this.score,
+                kills: this.kills,
+                coins: this.coins,
+                crystals: this.crystals,
+                armorIndex: this.armorIndex,
+                unlockedArmors: Array.from(this.unlockedArmors),
+                armorPlateLvl: this.armorPlateLvl,
+                armorCapLvl: this.armorCapLvl,
+                armorServoLvl: this.armorServoLvl,
+                coinDmgLvl: this.coinDmgLvl,
+                coinArmorLvl: this.coinArmorLvl,
+                boostCharges: this.boostCharges,
+                medkitCount: this.medkitCount,
+                unlockedWeapons: Array.from(this.unlockedWeapons),
+                equippedWeaponSlots: [...this.equippedWeaponSlots],
+                activeWeaponSlot: this.activeWeaponSlot,
+                weaponLevels: [...this.weaponLevels],
+                ownedAttachments: this.ownedAttachments.map(s => Array.from(s)),
+                equippedAttachments: this.equippedAttachments.map(m => ({ ...m })),
+                ammo: [...this.ammo],
+                unlockedPowers: Array.from(this.combat.unlockedPowers),
+                equippedGloveSlots: [...this.combat.equippedGloveSlots],
+                gloveUpgrades: this.combat.gloveUpgrades.map(u => ({ ...u })),
+                maxPolymerEnergy: this.combat.maxPolymerEnergy,
+                polymerEnergy: Math.round(this.combat.polymerEnergy),
+                building: this.building.exportState()
+            };
+        }
+
+        saveProgress(silent = true) {
+            if (this.state === 'GAMEOVER') return false;
+            this._commitMetaRecords(false);
+            const snap = this.exportRunSnapshot();
+            const ok = this._storageSet('xeno_breach_save_v1', JSON.stringify(snap));
+            if (ok && !silent) {
+                this.showToast(`ИГРА СОХРАНЕНА (ВОЛНА ${this.wave})`, '#4ade80');
+            }
+            return ok;
+        }
+
+        loadSavedSnapshot() {
+            const raw = this._storageGet('xeno_breach_save_v1');
+            if (!raw) return null;
+            try {
+                const snap = JSON.parse(raw);
+                if (!snap || typeof snap !== 'object' || !snap.wave) return null;
+                return snap;
+            } catch (err) {
+                XB.log.warn('Save', 'Failed to parse saved snapshot', err);
+                return null;
+            }
+        }
+
+        restoreFromSnapshot(snap) {
+            if (!snap) return false;
+            this.sound.init();
+            this.enemies.clearAll();
+            this.building.reset();
+            this.combat.reset();
+            this.player.reset();
+            this.map.resetBarrels();
+
+            this.score = Number(snap.score) || 0;
+            this.kills = Number(snap.kills) || 0;
+            this.coins = Number(snap.coins) || 0;
+            this.crystals = Number(snap.crystals) || 0;
+            this.wave = Math.max(1, Number(snap.wave) || 1);
+            this.armorIndex = Math.max(0, Math.min(XB.ARMORS.length - 1, Number(snap.armorIndex) || 0));
+            this.unlockedArmors = new Set(Array.isArray(snap.unlockedArmors) ? snap.unlockedArmors : [0]);
+            this.armorPlateLvl = Number(snap.armorPlateLvl) || 0;
+            this.armorCapLvl = Number(snap.armorCapLvl) || 0;
+            this.armorServoLvl = Number(snap.armorServoLvl) || 0;
+            this.coinDmgLvl = Number(snap.coinDmgLvl) || 0;
+            this.coinArmorLvl = Number(snap.coinArmorLvl) || 0;
+
+            const eff = this.getEffectiveArmor();
+            this.hp = eff.maxHp;
+            this.shield = eff.maxShield;
+            this.boostCharges = Number.isFinite(snap.boostCharges) ? snap.boostCharges : 2;
+            this.medkitCount = Number.isFinite(snap.medkitCount) ? snap.medkitCount : 2;
+            this.boostActiveTimer = 0;
+            this.boostRechargeTimer = 0;
+
+            const wCount = XB.WEAPONS.length;
+            this.unlockedWeapons = new Set((Array.isArray(snap.unlockedWeapons) ? snap.unlockedWeapons : [0, 1, 2, 3, 4, 5]).filter(i => i >= 0 && i < wCount));
+            this.equippedWeaponSlots = (Array.isArray(snap.equippedWeaponSlots) && snap.equippedWeaponSlots.length === 6)
+                ? snap.equippedWeaponSlots.map(i => Math.max(0, Math.min(wCount - 1, Number(i) || 0)))
+                : [0, 1, 2, 3, 4, 5];
+            this.activeWeaponSlot = Math.max(0, Math.min(5, Number(snap.activeWeaponSlot) || 0));
+            this.weaponLevels = XB.WEAPONS.map((_, i) => Math.max(1, Math.min(12, Number(snap.weaponLevels && snap.weaponLevels[i]) || 1)));
+            this.ownedAttachments = XB.WEAPONS.map((_, i) => new Set(Array.isArray(snap.ownedAttachments && snap.ownedAttachments[i]) ? snap.ownedAttachments[i] : []));
+            this.equippedAttachments = XB.WEAPONS.map((_, i) => ({
+                barrel: null, mag: null, optic: null, core: null,
+                ...((snap.equippedAttachments && snap.equippedAttachments[i]) || {})
+            }));
+            this.ammo = XB.WEAPONS.map((w, i) => {
+                const maxA = this.combat.getWeaponStats(i, this.weaponLevels[i], this.equippedAttachments[i]).maxAmmo;
+                const savedA = snap.ammo && snap.ammo[i];
+                return Number.isFinite(savedA) ? Math.min(maxA, Math.max(0, savedA)) : maxA;
+            });
+
+            const pCount = XB.GLOVE_POWERS.length;
+            this.combat.unlockedPowers = new Set((Array.isArray(snap.unlockedPowers) ? snap.unlockedPowers : [0, 1, 2, 3, 4, 5]).filter(i => i >= 0 && i < pCount));
+            this.combat.equippedGloveSlots = (Array.isArray(snap.equippedGloveSlots) && snap.equippedGloveSlots.length === 6)
+                ? snap.equippedGloveSlots.map(i => Math.max(0, Math.min(pCount - 1, Number(i) || 0)))
+                : [0, 1, 2, 3, 4, 5];
+            this.combat.gloveUpgrades = XB.GLOVE_POWERS.map((_, i) => ({
+                power: 1, area: 1, efficiency: 1,
+                ...((snap.gloveUpgrades && snap.gloveUpgrades[i]) || {})
+            }));
+            this.combat.maxPolymerEnergy = Math.max(100, Number(snap.maxPolymerEnergy) || 100);
+            this.combat.polymerEnergy = Math.min(this.combat.maxPolymerEnergy, Number(snap.polymerEnergy) || this.combat.maxPolymerEnergy);
+
+            if (snap.building) {
+                this.building.restoreState(snap.building, this.getCombatContext());
+            }
+
+            this.reloading = false;
+            this.reloadTimer = 0;
+            this.isCharging = false;
+            this.chargeTime = 0;
+            this.pumpedPolymer = 0;
+            if (this.ui) {
+                this.ui.elChargeWrap.classList.remove('show');
+                this.ui.screenFx.className = '';
+                this.ui.rebuildGloveUI();
+                this.ui.rebuildWeaponBar();
+                this.ui.rebuildBuildBar();
+            }
+            this.selectWeaponSlot(this.activeWeaponSlot);
+
+            this.map.staticPads.forEach(pad => {
+                pad.respawnTimer = 0;
+                pad.activePickup = this.combat.spawnPickup(pad.x, pad.z, pad.type, true, 1);
+            });
+
+            this.state = 'PLAYING';
+            if (this.ui) {
+                this.ui.startScreen.classList.add('hidden');
+                this.ui.pauseScreen.classList.add('hidden');
+                this.ui.shopScreen.classList.add('hidden');
+                this.ui.gameoverScreen.classList.add('hidden');
+                this.ui.hud.style.display = 'block';
+                this.ui.crosshair.style.display = 'flex';
+            }
+            if (this.isTouchDevice && this.ui) {
+                this.ui.touchControls.style.display = 'block';
+                this.ui.elPointerHint.style.display = 'none';
+            } else {
+                this._requestPointerLockSafe();
+            }
+
+            if (snap.waveState === 'INTERMISSION') {
+                this.waveState = 'INTERMISSION';
+                this.waveSpawning = false;
+                this.enemiesToSpawn = [];
+                this.map.setWaveButtonsVisible(true);
+                this.showBanner(`СОХРАНЕНИЕ ЗАГРУЖЕНО • ВОЛНА ${this.wave}`, `Выстрелите в Золотой маяк для старта Волны ${this.wave + 1}!`);
+            } else {
+                this._startWave(this.wave);
+            }
+            if (this.ui) this.ui.syncHUD();
+            return true;
+        }
+
+        continueSavedGame() {
+            const snap = this.loadSavedSnapshot();
+            if (!snap) return this.startGame();
+            return this.restoreFromSnapshot(snap);
+        }
+
         pauseGame() {
             if (this.ui.wheelOpen) this.ui.closeWheel(false);
+            this.saveProgress(true);
             this.state = 'PAUSED';
             this.mouseDown = false;
             this.isAiming = false;
@@ -672,6 +939,7 @@
         }
 
         closeShop() {
+            this.saveProgress(true);
             this.state = 'PLAYING';
             this.ui.shopScreen.classList.add('hidden');
             this.clock.getDelta();
@@ -692,6 +960,13 @@
             document.getElementById('go-score').textContent = this.score;
             document.getElementById('go-wave').textContent = this.wave;
             document.getElementById('go-kills').textContent = this.kills;
+            const meta = this._commitMetaRecords(true);
+            this._storageRemove('xeno_breach_save_v1');
+            const goBest = document.getElementById('go-best');
+            if (goBest) {
+                goBest.textContent = `Рекорд: Волна ${meta.bestWave} • Счёт ${meta.bestScore} • Всего побед над роботами: ${meta.totalKills}`;
+            }
+            if (this.ui.refreshSaveMenuUI) this.ui.refreshSaveMenuUI();
             this.ui.gameoverScreen.classList.remove('hidden');
             this.ui.crosshair.style.display = 'none';
         }
@@ -764,13 +1039,47 @@
 
         upgradeGloveTrack(powerIdx, track) {
             const upg = this.combat.gloveUpgrades[powerIdx];
-            if (!upg || upg[track] >= 6) return;
+            if (!upg || upg[track] >= 8) return;
             const cost = 5 + upg[track] * 4;
             if (this.crystals < cost) return;
             this.crystals -= cost;
             upg[track]++;
             this.sound.playShopBuy();
             this.ui.syncHUD();
+        }
+
+        synthesizeCrystals(tier) {
+            const coinCost = tier === 2 ? 500 : 150;
+            const gain = tier === 2 ? 20 : 5;
+            if (this.coins < coinCost) return false;
+            this.coins -= coinCost;
+            this.crystals += gain;
+            this.sound.playCrystal();
+            this.showToast(`СИНТЕЗ: +${gain} КРИСТАЛЛОВ ЗА ${coinCost} МОНЕТ`, '#67e8f9');
+            this.ui.syncHUD();
+            return true;
+        }
+
+        upgradeCoinImplant(kind) {
+            if (kind === 'dmg') {
+                const cost = 180 + this.coinDmgLvl * 110;
+                if (this.coins < cost) return false;
+                this.coins -= cost;
+                this.coinDmgLvl++;
+                this.showToast(`НЕЙРО-УСИЛИТЕЛЬ: +${this.coinDmgLvl * 7}% УРОНА`, '#facc15');
+            } else if (kind === 'armor') {
+                const cost = 170 + this.coinArmorLvl * 105;
+                if (this.coins < cost) return false;
+                this.coins -= cost;
+                this.coinArmorLvl++;
+                const eff = this.getEffectiveArmor();
+                this.hp = Math.min(eff.maxHp, this.hp + 35);
+                this.shield = Math.min(eff.maxShield, this.shield + 35);
+                this.showToast(`КАРБИД-НАПЫЛЕНИЕ: +35 ОЗ/ЩИТ`, '#facc15');
+            }
+            this.sound.playShopBuy();
+            this.ui.syncHUD();
+            return true;
         }
 
         upgradePolymerReserve(cost) {
@@ -835,7 +1144,7 @@
                 this.showToast(`ПРОЧНОСТЬ СТЕН УР.${this.building.wallHpLvl}`, '#4ade80');
             } else if (kind === 'turret') {
                 const cost = 10 + (this.building.maxTurrets - 4) * 8;
-                if (this.building.maxTurrets >= 8 || this.crystals < cost) return;
+                if (this.building.maxTurrets >= 10 || this.crystals < cost) return;
                 this.crystals -= cost;
                 this.building.maxTurrets++;
                 this.sound.playShopBuy();
@@ -846,8 +1155,8 @@
 
         upgradeWeapon(weaponIdx) {
             const lvl = this.weaponLevels[weaponIdx];
-            if (lvl >= 8) return;
-            const cost = 35 + lvl * 35;
+            if (lvl >= 12) return;
+            const cost = 35 + lvl * 42;
             if (this.coins < cost) return;
             this.coins -= cost;
             this.weaponLevels[weaponIdx]++;
@@ -927,7 +1236,7 @@
             this.vm.onWeaponSwitch(wIdx, this.equippedAttachments[wIdx]);
 
             this.ui.weaponSlotBtns.forEach((b, i) => b.classList.toggle('active', i === slotIdx));
-            this.ui.crosshair.classList.toggle('spread-wide', w.id === 'shotgun' || w.id === 'minigun' || w.id === 'flamer' || w.id === 'vulcan_gatling');
+            this.ui.crosshair.classList.toggle('spread-wide', w.id === 'shotgun' || w.id === 'plasma_shotgun' || w.id === 'minigun' || w.id === 'flamer' || w.id === 'vulcan_gatling' || w.id === 'gauss_minigun');
             this.ui.syncHUD();
         }
 
@@ -1145,6 +1454,7 @@
             this.spawnTimer = 0.85;
             this.sound.playWaveStart();
             this.sound.playAirlockAlarm();
+            this.saveProgress(true);
 
             const isBossWave = (waveNum % 5 === 0);
             this.showBanner(
@@ -1543,13 +1853,14 @@
                     const swept = this.combat.collectRemainingWaveLoot(this.getCombatContext());
                     const repaired = this.building.repairAllPermanentStructures();
 
-                    const waveCrystalBonus = 6 + Math.floor(this.wave * 2);
-                    const waveCoinBonus = 65 + this.wave * 18;
+                    const waveCrystalBonus = 8 + Math.floor(this.wave * 2.5);
+                    const waveCoinBonus = 70 + this.wave * 20;
                     this.crystals += waveCrystalBonus;
                     this.coins += waveCoinBonus;
                     this.shield = Math.min(armor.maxShield, this.shield + Math.round(armor.maxShield * 0.6));
                     this.hp = Math.min(armor.maxHp, this.hp + Math.round(armor.maxHp * 0.35));
                     this.boostCharges = Math.min(this.maxBoostCharges, this.boostCharges + 1);
+                    this.saveProgress(true);
 
                     const totalNewCoins = waveCoinBonus + swept.coins;
                     const totalNewCrystals = waveCrystalBonus + swept.crystals;
@@ -1599,6 +1910,11 @@
             if (this._radarTimer <= 0) {
                 this._radarTimer = 0.05;
                 this.ui.renderRadar();
+            }
+            this._autoSaveTimer -= rawDt;
+            if (this._autoSaveTimer <= 0) {
+                this._autoSaveTimer = 12.0;
+                this.saveProgress(true);
             }
         }
 

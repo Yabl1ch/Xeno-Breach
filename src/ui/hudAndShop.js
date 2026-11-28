@@ -30,6 +30,15 @@
         if (id === 'shock_siphon') {
             return '<svg class="svg-icon" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>';
         }
+        if (id === 'orbital_strike') {
+            return '<svg class="svg-icon" viewBox="0 0 24 24"><path d="M12 2v14M7 11l5 5 5-5"/><circle cx="12" cy="19" r="3"/></svg>';
+        }
+        if (id === 'vortex_trap') {
+            return '<svg class="svg-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 6 15M12 21a9 9 0 0 1-6-15"/></svg>';
+        }
+        if (id === 'nano_overdrive') {
+            return '<svg class="svg-icon" viewBox="0 0 24 24"><polygon points="12 2 15 8 22 9 17 14 18 21 12 18 6 21 7 14 2 9 9 8"/></svg>';
+        }
         return '<svg class="svg-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4"/></svg>';
     }
 
@@ -217,10 +226,11 @@
             const b = this.game.building;
             const curAtt = XB.WALL_ATTACHMENTS.find(a => a.id === b.selectedAttachmentId);
             let html = '';
+            const bpKeyLabels = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '=', '[', ']'];
             XB.BUILD_BLUEPRINTS.forEach((bp, idx) => {
                 const active = idx === b.selectedBlueprintIdx;
                 const costTxt = bp.costCoins > 0 ? `${bp.costCoins}М` : `${bp.costPoly}П`;
-                const keyLbl = idx < 9 ? (idx + 1) : (idx === 9 ? '0' : '-');
+                const keyLbl = bpKeyLabels[idx] || String(idx + 1);
                 html += `
                     <button class="build-bp-btn ${active ? 'active' : ''}" data-bp="${idx}">
                         <span>[${keyLbl}] ${bp.shortName}</span>
@@ -385,9 +395,9 @@
             const gloveReady = XB.GLOVE_POWERS.some((p, i) => {
                 if (!c.unlockedPowers.has(i)) return g.crystals >= p.costCrystals;
                 const u = c.gloveUpgrades[i];
-                return (u.power < 6 && g.crystals >= (5 + u.power * 4))
-                    || (u.area < 6 && g.crystals >= (5 + u.area * 4))
-                    || (u.efficiency < 6 && g.crystals >= (5 + u.efficiency * 4));
+                return (u.power < 8 && g.crystals >= (5 + u.power * 4))
+                    || (u.area < 8 && g.crystals >= (5 + u.area * 4))
+                    || (u.efficiency < 8 && g.crystals >= (5 + u.efficiency * 4));
             }) || g.crystals >= (8 + Math.floor((c.maxPolymerEnergy - 100) / 25) * 7);
 
             const weaponsReady = XB.WEAPONS.some((w, i) => {
@@ -395,10 +405,10 @@
                     return g.coins >= w.costCoins && g.crystals >= (w.costCrystals || 0);
                 }
                 const lvl = g.weaponLevels[i];
-                return lvl < 8 && g.coins >= (35 + lvl * 35);
+                return lvl < 12 && g.coins >= (35 + lvl * 42);
             });
 
-            let attReady = (g.coins >= 35 && g.medkitCount < g.maxMedkits) || (g.coins >= 40 && g.boostCharges < g.maxBoostCharges);
+            let attReady = (g.coins >= 35 && g.medkitCount < g.maxMedkits) || (g.coins >= 40 && g.boostCharges < g.maxBoostCharges) || g.coins >= 150;
             if (!attReady) {
                 for (const wi of g.unlockedWeapons) {
                     const owned = g.ownedAttachments[wi];
@@ -417,7 +427,7 @@
 
             const craftReady = XB.WALL_ATTACHMENTS.some(a => !b.unlockedWallAttachments.has(a.id) && g.coins >= a.unlockCoins)
                 || g.crystals >= (6 + b.wallHpLvl * 5)
-                || (b.maxTurrets < 8 && g.crystals >= (10 + (b.maxTurrets - 4) * 8));
+                || (b.maxTurrets < 10 && g.crystals >= (10 + (b.maxTurrets - 4) * 8));
 
             return { armor: armorReady, glove: gloveReady, weapons: weaponsReady, attachments: attReady, craft: craftReady };
         }
@@ -585,8 +595,8 @@
 
             html += this._sectionHead(
                 '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
-                'МОДУЛИ ПЕРЧАТКИ «ХРАНИТЕЛЬ» [9 СПОСОБНОСТЕЙ]',
-                'Прокачивайте Силу, Радиус/Длительность и Расход энергии до 6 уровня'
+                `МОДУЛИ ПЕРЧАТКИ «ХРАНИТЕЛЬ» [${XB.GLOVE_POWERS.length} СПОСОБНОСТЕЙ]`,
+                'Прокачивайте Силу, Радиус/Длительность и Расход энергии до 8 уровня'
             );
 
             html += '<div class="shop-grid">';
@@ -636,17 +646,17 @@
                                 `).join('')}
                             </div>
                             <div class="sub-upg-list">
-                                <button type="button" class="sub-upg-btn" data-gupg="${idx}:power" ${upg.power >= 6 || g.crystals < costPow ? 'disabled' : ''}>
-                                    <span>Сила Ур.${upg.power}/6</span>
-                                    <span>${upg.power >= 6 ? 'МАКС' : `${costPow} КР`}</span>
+                                <button type="button" class="sub-upg-btn" data-gupg="${idx}:power" ${upg.power >= 8 || g.crystals < costPow ? 'disabled' : ''}>
+                                    <span>Сила Ур.${upg.power}/8</span>
+                                    <span>${upg.power >= 8 ? 'МАКС' : `${costPow} КР`}</span>
                                 </button>
-                                <button type="button" class="sub-upg-btn" data-gupg="${idx}:area" ${upg.area >= 6 || g.crystals < costArea ? 'disabled' : ''}>
-                                    <span>Радиус/Длит. Ур.${upg.area}/6</span>
-                                    <span>${upg.area >= 6 ? 'МАКС' : `${costArea} КР`}</span>
+                                <button type="button" class="sub-upg-btn" data-gupg="${idx}:area" ${upg.area >= 8 || g.crystals < costArea ? 'disabled' : ''}>
+                                    <span>Радиус/Длит. Ур.${upg.area}/8</span>
+                                    <span>${upg.area >= 8 ? 'МАКС' : `${costArea} КР`}</span>
                                 </button>
-                                <button type="button" class="sub-upg-btn" data-gupg="${idx}:efficiency" ${upg.efficiency >= 6 || g.crystals < costEff ? 'disabled' : ''}>
-                                    <span>КД/Энергия Ур.${upg.efficiency}/6</span>
-                                    <span>${upg.efficiency >= 6 ? 'МАКС' : `${costEff} КР`}</span>
+                                <button type="button" class="sub-upg-btn" data-gupg="${idx}:efficiency" ${upg.efficiency >= 8 || g.crystals < costEff ? 'disabled' : ''}>
+                                    <span>КД/Энергия Ур.${upg.efficiency}/8</span>
+                                    <span>${upg.efficiency >= 8 ? 'МАКС' : `${costEff} КР`}</span>
                                 </button>
                             </div>
                         `}
@@ -752,8 +762,8 @@
                 const unlocked = g.unlockedWeapons.has(idx);
                 const equippedSlot = g.equippedWeaponSlots.indexOf(idx);
                 const lvl = g.weaponLevels[idx];
-                const maxed = lvl >= 8;
-                const upgCost = 35 + lvl * 35;
+                const maxed = lvl >= 12;
+                const upgCost = 35 + lvl * 42;
                 const stats = g.combat.getWeaponStats(idx, lvl, g.equippedAttachments[idx]);
                 const needCrys = w.costCrystals || 0;
                 const canBuy = !unlocked && g.coins >= w.costCoins && g.crystals >= needCrys;
@@ -782,8 +792,8 @@
                             <p class="shop-card-desc">${w.note}</p>
                         </div>
                         <div class="lvl-progress-wrap">
-                            <span>УР.${lvl}/8</span>
-                            <div class="lvl-track"><div class="lvl-fill" style="width:${(lvl / 8) * 100}%"></div></div>
+                            <span>УР.${lvl}/12</span>
+                            <div class="lvl-track"><div class="lvl-fill" style="width:${(lvl / 12) * 100}%"></div></div>
                         </div>
                         <div class="shop-stats-mini font-mono">
                             <span>УРОН: ${stats.damage}${w.pellets > 1 ? ` x${w.pellets}` : ''}</span>
@@ -910,9 +920,81 @@
                 </div>
             `;
 
+            const dmgImpCost = 180 + g.coinDmgLvl * 110;
+            const armImpCost = 170 + g.coinArmorLvl * 105;
+            html += this._sectionHead(
+                '<circle cx="12" cy="12" r="9"/><path d="M12 7v10M9 10h6M9 14h6"/>',
+                'СИНТЕЗ КРИСТАЛЛОВ И ЗОЛОТЫЕ ИМПЛАНТЫ',
+                'Куда тратить лишние монеты: обменивайте золото на Кристаллы или качайте базовые статы'
+            );
+            html += `
+                <div class="shop-grid" style="grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));">
+                    <article class="shop-card ${g.coins >= 150 ? 'can-afford' : ''}">
+                        <header class="shop-card-top">
+                            <span class="shop-cat" style="color:var(--crystal-cyan)">Конвертер Кристаллов</span>
+                            <span class="shop-status-pill coin-ok">150 МОН</span>
+                        </header>
+                        <div>
+                            <h3 class="shop-card-title">СИНТЕЗ +5 КРИСТАЛЛОВ</h3>
+                            <p class="shop-card-desc">Превращает 150 избыточных Монет в 5 Кристаллов для брони и перчатки.</p>
+                        </div>
+                        <footer class="shop-card-footer">
+                            <button type="button" class="shop-action-btn ${g.coins >= 150 ? 'primary-buy' : ''}" data-synth="1" ${g.coins < 150 ? 'disabled' : ''}>
+                                ОБМЕНЯТЬ (150 МОН -> +5 КР)
+                            </button>
+                        </footer>
+                    </article>
+                    <article class="shop-card ${g.coins >= 500 ? 'can-afford' : ''}">
+                        <header class="shop-card-top">
+                            <span class="shop-cat" style="color:var(--crystal-cyan)">Оптовый Синтез</span>
+                            <span class="shop-status-pill coin-ok">500 МОН</span>
+                        </header>
+                        <div>
+                            <h3 class="shop-card-title">СИНТЕЗ +20 КРИСТАЛЛОВ</h3>
+                            <p class="shop-card-desc">Выгодный обмен 500 Монет сразу в 20 Кристаллов!</p>
+                        </div>
+                        <footer class="shop-card-footer">
+                            <button type="button" class="shop-action-btn ${g.coins >= 500 ? 'primary-buy' : ''}" data-synth="2" ${g.coins < 500 ? 'disabled' : ''}>
+                                ОБМЕНЯТЬ (500 МОН -> +20 КР)
+                            </button>
+                        </footer>
+                    </article>
+                    <article class="shop-card ${g.coins >= dmgImpCost ? 'can-afford' : ''}">
+                        <header class="shop-card-top">
+                            <span class="shop-cat">Золотой Имплант</span>
+                            <span class="shop-status-pill coin-ok">Ур. ${g.coinDmgLvl}</span>
+                        </header>
+                        <div>
+                            <h3 class="shop-card-title">НЕЙРО-УСИЛИТЕЛЬ ОГНЯ</h3>
+                            <p class="shop-card-desc">+7% к урону ВСЕХ пушек за каждый уровень (Текущий бонус: +${g.coinDmgLvl * 7}%).</p>
+                        </div>
+                        <footer class="shop-card-footer">
+                            <button type="button" class="shop-action-btn ${g.coins >= dmgImpCost ? 'primary-buy' : ''}" data-cimp="dmg" ${g.coins < dmgImpCost ? 'disabled' : ''}>
+                                УСИЛИТЬ (${dmgImpCost} МОН)
+                            </button>
+                        </footer>
+                    </article>
+                    <article class="shop-card ${g.coins >= armImpCost ? 'can-afford' : ''}">
+                        <header class="shop-card-top">
+                            <span class="shop-cat">Золотой Имплант</span>
+                            <span class="shop-status-pill coin-ok">Ур. ${g.coinArmorLvl}</span>
+                        </header>
+                        <div>
+                            <h3 class="shop-card-title">КАРБИД-НАПЫЛЕНИЕ БРОНИ</h3>
+                            <p class="shop-card-desc">+35 к макс. Здоровью и +35 к Щиту на любом костюме (+${g.coinArmorLvl * 35}).</p>
+                        </div>
+                        <footer class="shop-card-footer">
+                            <button type="button" class="shop-action-btn ${g.coins >= armImpCost ? 'primary-buy' : ''}" data-cimp="armor" ${g.coins < armImpCost ? 'disabled' : ''}>
+                                УСИЛИТЬ (${armImpCost} МОН)
+                            </button>
+                        </footer>
+                    </article>
+                </div>
+            `;
+
             html += this._sectionHead(
                 '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
-                'ТЮНИНГ ОРУЖИЯ (ОБВЕСЫ)',
+                'ТЮНИНГ ОРУЖИЯ (16 ОБВЕСОВ)',
                 'Выберите пушку ниже и установите до 4 модификаций: Ствол, Магазин, Оптику и Ядро'
             );
 
@@ -931,7 +1013,7 @@
             html += `
                 <div class="shop-guide-banner">
                     <div>
-                        <strong>${w.name} (Ур. ${g.weaponLevels[wIdx]}/8)</strong>
+                        <strong>${w.name} (Ур. ${g.weaponLevels[wIdx]}/12)</strong>
                         <span class="font-mono"> • Урон ${stats.damage} • Обойма ${w.usesPolymer ? 'ПОЛИМЕР' : stats.maxAmmo} • Разброс ${(stats.spread * 100).toFixed(1)}% • Перезарядка ${stats.reloadTime.toFixed(2)}с</span>
                     </div>
                 </div>
@@ -999,6 +1081,12 @@
             this.elShopContent.querySelectorAll('[data-supply]').forEach(btn => {
                 btn.addEventListener('click', () => { g.buySupply(btn.dataset.supply); this.renderShop(); });
             });
+            this.elShopContent.querySelectorAll('[data-synth]').forEach(btn => {
+                btn.addEventListener('click', () => { g.synthesizeCrystals(Number(btn.dataset.synth)); this.renderShop(); });
+            });
+            this.elShopContent.querySelectorAll('[data-cimp]').forEach(btn => {
+                btn.addEventListener('click', () => { g.upgradeCoinImplant(btn.dataset.cimp); this.renderShop(); });
+            });
         }
 
         _renderCraftTab() {
@@ -1044,18 +1132,18 @@
                         </button>
                     </footer>
                 </article>
-                <article class="shop-card ${b.maxTurrets < 8 && g.crystals >= turretCost ? 'can-afford' : ''}">
+                <article class="shop-card ${b.maxTurrets < 10 && g.crystals >= turretCost ? 'can-afford' : ''}">
                     <header class="shop-card-top">
                         <span class="shop-cat">Авто-оборона</span>
-                        <span class="shop-status-pill ${b.maxTurrets < 8 && g.crystals >= turretCost ? 'price-ok' : ''}">Макс. ${b.maxTurrets}/8</span>
+                        <span class="shop-status-pill ${b.maxTurrets < 10 && g.crystals >= turretCost ? 'price-ok' : ''}">Макс. ${b.maxTurrets}/10</span>
                     </header>
                     <div>
                         <h3 class="shop-card-title">КОНТРОЛЛЕР ТУРЕЛЕЙ</h3>
-                        <p class="shop-card-desc">+1 к лимиту одновременно активных Полимерных и Гатлинг-турелей.</p>
+                        <p class="shop-card-desc">+1 к лимиту одновременно активных Полимерных, Гатлинг, Тесла, Мортир и Рем-Маяков.</p>
                     </div>
                     <footer class="shop-card-footer">
-                        <button type="button" class="shop-action-btn ${b.maxTurrets < 8 && g.crystals >= turretCost ? 'primary-buy' : ''}" data-bing="turret" ${b.maxTurrets >= 8 || g.crystals < turretCost ? 'disabled' : ''}>
-                            ${b.maxTurrets >= 8 ? 'ДОСТИГНУТ МАКСИМУМ' : (g.crystals >= turretCost ? `РАСШИРИТЬ +1 (${turretCost} КР)` : `НУЖНО ЕЩЁ +${turretCost - g.crystals} КР`)}
+                        <button type="button" class="shop-action-btn ${b.maxTurrets < 10 && g.crystals >= turretCost ? 'primary-buy' : ''}" data-bing="turret" ${b.maxTurrets >= 10 || g.crystals < turretCost ? 'disabled' : ''}>
+                            ${b.maxTurrets >= 10 ? 'ДОСТИГНУТ МАКСИМУМ' : (g.crystals >= turretCost ? `РАСШИРИТЬ +1 (${turretCost} КР)` : `НУЖНО ЕЩЁ +${turretCost - g.crystals} КР`)}
                         </button>
                     </footer>
                 </article>
@@ -1089,10 +1177,11 @@
             );
 
             html += '<div class="shop-grid">';
+            const bpKeyLabels = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '=', '[', ']'];
             XB.BUILD_BLUEPRINTS.forEach((bp, bpIdx) => {
                 const isSel = b.selectedBlueprintIdx === bpIdx;
                 const costLabel = bp.costCoins > 0 ? `${bp.costCoins} МОН` : `${bp.costPoly} ПОЛИМ`;
-                const keyLbl = bpIdx < 9 ? (bpIdx + 1) : (bpIdx === 9 ? '0' : '-');
+                const keyLbl = bpKeyLabels[bpIdx] || String(bpIdx + 1);
                 html += `
                     <article class="shop-card ${isSel ? 'equipped' : ''}">
                         <header class="shop-card-top">
@@ -1368,6 +1457,33 @@
             ctx.beginPath();
             ctx.arc(cx, cy, 3.4, 0, Math.PI * 2);
             ctx.fill();
+        }
+
+        refreshSaveMenuUI() {
+            const g = this.game;
+            const btnCont = document.getElementById('btn-continue');
+            const recBanner = document.getElementById('menu-records');
+            const snap = g.loadSavedSnapshot ? g.loadSavedSnapshot() : null;
+            const meta = g.getMetaRecords ? g.getMetaRecords() : null;
+            if (btnCont) {
+                if (snap) {
+                    const phaseTag = snap.waveState === 'INTERMISSION' ? 'Перерыв' : 'Бой';
+                    btnCont.style.display = 'block';
+                    btnCont.textContent = `ПРОДОЛЖИТЬ СОХРАНЕНИЕ (ВОЛНА ${snap.wave} • ${phaseTag} • ${snap.coins} МОН / ${snap.crystals} КР)`;
+                } else {
+                    btnCont.style.display = 'none';
+                }
+            }
+            if (recBanner && meta && (meta.totalRuns > 0 || meta.bestScore > 0 || snap)) {
+                recBanner.style.display = 'flex';
+                recBanner.innerHTML = `
+                    <div>
+                        <strong>РЕКОРДЫ КОМАНДИРА</strong>
+                        <span> • Лучшая волна: ${meta.bestWave} • Рекорд счёта: ${meta.bestScore} • Роботов повержено всего: ${meta.totalKills}</span>
+                    </div>
+                    <span class="shop-status-pill ready">СОХРАНЕНО ЛОКАЛЬНО</span>
+                `;
+            }
         }
     }
 
