@@ -516,14 +516,6 @@
             addBlock(-50,  12, 2.0, 7.8, 10, structMat, false, 0x22c55e, true);
             addBlock(-50,  34, 2.0, 7.8, 10, structMat, false, 0x22c55e, true);
 
-            // Overhead Bio-Lab Structural Conduit Ribs & Bridge (y = 7.6m)
-            [-24, 0, 24].forEach(rz => {
-                const beam = new THREE.Mesh(new THREE.BoxGeometry(36, 0.9, 1.5), darkSteelMat);
-                beam.position.set(-70, 8.6, rz);
-                const neon = new THREE.Mesh(new THREE.BoxGeometry(34, 0.22, 0.35), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
-                neon.position.set(-70, 8.05, rz);
-                this.scene.add(beam, neon);
-            });
 
             // West Mezzanine (y = 4.0m) + 2nd Floor Cover + Ramps
             addBox(-83, 3.7, 0, 16, 0.6, 52, bridgeMat, { jumpable: true, accent: 0x34d399, navSolid: false });
@@ -544,14 +536,6 @@
             addBlock(50,  12, 2.0, 7.8, 10, structMat, false, 0xf59e0b, true);
             addBlock(50,  34, 2.0, 7.8, 10, structMat, false, 0xf59e0b, true);
 
-            // Overhead Hangar Crane Gantries (visual architectural depth)
-            [-24, 0, 24].forEach(rz => {
-                const beam = new THREE.Mesh(new THREE.BoxGeometry(36, 1.0, 1.6), darkSteelMat);
-                beam.position.set(70, 8.8, rz);
-                const rail = new THREE.Mesh(new THREE.BoxGeometry(34, 0.25, 0.4), new THREE.MeshBasicMaterial({ color: 0xf59e0b }));
-                rail.position.set(70, 8.2, rz);
-                this.scene.add(beam, rail);
-            });
 
             addBlock(64, -24, 6.0, 2.4, 10.5, cargoMat, true, 0xf59e0b, true);
             addBox(64, 3.6, -26, 5.4, 2.4, 5.8, cargoMat, { jumpable: true, accent: 0xfacc15, navSolid: false });
