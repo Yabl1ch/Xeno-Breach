@@ -30,6 +30,8 @@
             this.armorPlateLvl = 0;
             this.armorCapLvl = 0;
             this.armorServoLvl = 0;
+            this.armorReactorLvl = 0;
+            this.armorLoaderLvl = 0;
             this.coinDmgLvl = 0;
             this.coinArmorLvl = 0;
             this._autoSaveTimer = 12;
@@ -167,16 +169,25 @@
         getEffectiveArmor() {
             const base = XB.ARMORS[this.armorIndex] || XB.ARMORS[0];
             const servoMult = 1 + this.armorServoLvl * 0.04;
-            return {
+            const loaderReloadMult = Math.max(0.75, 1 - (this.armorLoaderLvl || 0) * 0.03);
+            const loaderRateMult = Math.max(0.84, 1 - (this.armorLoaderLvl || 0) * 0.015);
+            const eff = {
                 ...base,
                 maxHp: base.maxHp + this.armorPlateLvl * 25 + this.coinArmorLvl * 35,
                 maxShield: base.maxShield + this.armorCapLvl * 25 + this.coinArmorLvl * 35,
                 shieldRegenRate: base.shieldRegenRate * (1 + this.armorCapLvl * 0.1),
-                weaponDmgMult: (base.weaponDmgMult || 1.0) * (1 + this.coinDmgLvl * 0.07),
+                weaponDmgMult: (base.weaponDmgMult || 1.0) * (1 + this.coinDmgLvl * 0.06),
                 speedMult: base.speedMult * servoMult,
                 airAccelMult: base.airAccelMult * servoMult,
-                bhopMaxSpeed: Math.round(base.bhopMaxSpeed * servoMult * 10) / 10
+                bhopMaxSpeed: Math.round(base.bhopMaxSpeed * servoMult * 10) / 10,
+                reloadMult: (base.reloadMult || 1.0) * loaderReloadMult,
+                fireRateMult: (base.fireRateMult || 1.0) * loaderRateMult,
+                polyRegenMult: (base.polyRegenMult || 1.0) + (this.armorReactorLvl || 0) * 0.08
             };
+            if (this.combat && typeof this.combat.syncArmorState === 'function') {
+                this.combat.syncArmorState(eff, this.armorReactorLvl || 0);
+            }
+            return eff;
         }
 
         getCombatContext() {
@@ -615,6 +626,8 @@
             this.armorPlateLvl = 0;
             this.armorCapLvl = 0;
             this.armorServoLvl = 0;
+            this.armorReactorLvl = 0;
+            this.armorLoaderLvl = 0;
             this.coinDmgLvl = 0;
             this.coinArmorLvl = 0;
             const armor = this.getEffectiveArmor();
@@ -741,6 +754,8 @@
                 armorPlateLvl: this.armorPlateLvl,
                 armorCapLvl: this.armorCapLvl,
                 armorServoLvl: this.armorServoLvl,
+                armorReactorLvl: this.armorReactorLvl,
+                armorLoaderLvl: this.armorLoaderLvl,
                 coinDmgLvl: this.coinDmgLvl,
                 coinArmorLvl: this.coinArmorLvl,
                 boostCharges: this.boostCharges,
@@ -755,6 +770,7 @@
                 unlockedPowers: Array.from(this.combat.unlockedPowers),
                 equippedGloveSlots: [...this.combat.equippedGloveSlots],
                 gloveUpgrades: this.combat.gloveUpgrades.map(u => ({ ...u })),
+                baseMaxPolymerEnergy: this.combat.baseMaxPolymerEnergy,
                 maxPolymerEnergy: this.combat.maxPolymerEnergy,
                 polymerEnergy: Math.round(this.combat.polymerEnergy),
                 building: this.building.exportState()
@@ -804,9 +820,12 @@
             this.armorPlateLvl = Number(snap.armorPlateLvl) || 0;
             this.armorCapLvl = Number(snap.armorCapLvl) || 0;
             this.armorServoLvl = Number(snap.armorServoLvl) || 0;
+            this.armorReactorLvl = Number(snap.armorReactorLvl) || 0;
+            this.armorLoaderLvl = Number(snap.armorLoaderLvl) || 0;
             this.coinDmgLvl = Number(snap.coinDmgLvl) || 0;
             this.coinArmorLvl = Number(snap.coinArmorLvl) || 0;
 
+            this.combat.baseMaxPolymerEnergy = Math.max(100, Number(snap.baseMaxPolymerEnergy || snap.maxPolymerEnergy) || 100);
             const eff = this.getEffectiveArmor();
             this.hp = eff.maxHp;
             this.shield = eff.maxShield;
@@ -842,7 +861,7 @@
                 power: 1, area: 1, efficiency: 1,
                 ...((snap.gloveUpgrades && snap.gloveUpgrades[i]) || {})
             }));
-            this.combat.maxPolymerEnergy = Math.max(100, Number(snap.maxPolymerEnergy) || 100);
+            this.combat.syncArmorState(eff, this.armorReactorLvl);
             this.combat.polymerEnergy = Math.min(this.combat.maxPolymerEnergy, Number(snap.polymerEnergy) || this.combat.maxPolymerEnergy);
 
             if (snap.building) {
@@ -977,9 +996,12 @@
         buyOrEquipArmor(idx) {
             const target = XB.ARMORS[idx];
             if (!target) return;
+            const needCrys = target.costCrystals || 0;
+            const needCoins = target.costCoins || 0;
             if (!this.unlockedArmors.has(idx)) {
-                if (this.crystals < target.costCrystals) return;
-                this.crystals -= target.costCrystals;
+                if (this.crystals < needCrys || this.coins < needCoins) return;
+                this.crystals -= needCrys;
+                this.coins -= needCoins;
                 this.unlockedArmors.add(idx);
                 this.sound.playShopBuy();
                 this.showToast(`ОТКРЫТА БРОНЯ: ${target.category.toUpperCase()}`, target.accentColor);
@@ -990,24 +1012,37 @@
             const eff = this.getEffectiveArmor();
             this.hp = eff.maxHp;
             this.shield = eff.maxShield;
+            this.combat.polymerEnergy = Math.min(this.combat.maxPolymerEnergy, this.combat.polymerEnergy + (target.polymerStorageBonus || 0) * 0.5);
+            this.ammo = XB.WEAPONS.map((w, i) => Math.max(this.ammo[i], this.combat.getWeaponStats(i, this.weaponLevels[i], this.equippedAttachments[i]).maxAmmo));
             this.ui.syncHUD();
         }
 
         upgradeArmorCore(kind) {
             if (kind === 'plate') {
-                const cost = 6 + this.armorPlateLvl * 5;
+                const cost = XB.getArmorCoreCost(this.armorPlateLvl, 14);
                 if (this.crystals < cost) return;
                 this.crystals -= cost; this.armorPlateLvl++;
                 this.hp = Math.min(this.getEffectiveArmor().maxHp, this.hp + 25);
             } else if (kind === 'cap') {
-                const cost = 6 + this.armorCapLvl * 5;
+                const cost = XB.getArmorCoreCost(this.armorCapLvl, 14);
                 if (this.crystals < cost) return;
                 this.crystals -= cost; this.armorCapLvl++;
                 this.shield = Math.min(this.getEffectiveArmor().maxShield, this.shield + 25);
             } else if (kind === 'servo') {
-                const cost = 8 + this.armorServoLvl * 6;
+                const cost = XB.getArmorCoreCost(this.armorServoLvl, 16);
                 if (this.crystals < cost) return;
                 this.crystals -= cost; this.armorServoLvl++;
+            } else if (kind === 'reactor') {
+                const cost = XB.getArmorCoreCost(this.armorReactorLvl, 16);
+                if (this.crystals < cost) return;
+                this.crystals -= cost; this.armorReactorLvl++;
+                this.getEffectiveArmor();
+                this.combat.polymerEnergy = Math.min(this.combat.maxPolymerEnergy, this.combat.polymerEnergy + 20);
+            } else if (kind === 'loader') {
+                const cost = XB.getArmorCoreCost(this.armorLoaderLvl, 18);
+                if (this.crystals < cost) return;
+                this.crystals -= cost; this.armorLoaderLvl++;
+                this.getEffectiveArmor();
             }
             this.sound.playShopBuy();
             this.ui.syncHUD();
@@ -1062,13 +1097,13 @@
 
         upgradeCoinImplant(kind) {
             if (kind === 'dmg') {
-                const cost = 180 + this.coinDmgLvl * 110;
+                const cost = XB.getCoinImplantCost('dmg', this.coinDmgLvl);
                 if (this.coins < cost) return false;
                 this.coins -= cost;
                 this.coinDmgLvl++;
-                this.showToast(`НЕЙРО-УСИЛИТЕЛЬ: +${this.coinDmgLvl * 7}% УРОНА`, '#facc15');
+                this.showToast(`НЕЙРО-УСИЛИТЕЛЬ: +${this.coinDmgLvl * 6}% УРОНА`, '#facc15');
             } else if (kind === 'armor') {
-                const cost = 170 + this.coinArmorLvl * 105;
+                const cost = XB.getCoinImplantCost('armor', this.coinArmorLvl);
                 if (this.coins < cost) return false;
                 this.coins -= cost;
                 this.coinArmorLvl++;
@@ -1085,7 +1120,8 @@
         upgradePolymerReserve(cost) {
             if (this.crystals < cost) return;
             this.crystals -= cost;
-            this.combat.maxPolymerEnergy += 25;
+            this.combat.baseMaxPolymerEnergy += 25;
+            this.combat.syncArmorState(this.getEffectiveArmor(), this.armorReactorLvl);
             this.combat.polymerEnergy = this.combat.maxPolymerEnergy;
             this.sound.playShopBuy();
             this.ui.syncHUD();
@@ -1156,7 +1192,7 @@
         upgradeWeapon(weaponIdx) {
             const lvl = this.weaponLevels[weaponIdx];
             if (lvl >= 20) return;
-            const cost = 35 + lvl * 45;
+            const cost = XB.getWeaponUpgradeCost(lvl);
             if (this.coins < cost) return;
             this.coins -= cost;
             this.weaponLevels[weaponIdx]++;
@@ -1252,7 +1288,7 @@
             this.chargeTime = 0;
             this.ui.elChargeWrap.classList.remove('show');
             this.reloading = true;
-            this.currentReloadDur = stats.reloadTime * (this.boostActiveTimer > 0 ? 0.62 : 1.0);
+            this.currentReloadDur = Math.max(0.50, stats.reloadTime * (this.boostActiveTimer > 0 ? 0.80 : 1.0));
             this.reloadTimer = this.currentReloadDur;
             this.ui.elReload.classList.add('show');
             this.sound.playReload();
@@ -1335,7 +1371,10 @@
                 this.startReload();
                 return;
             }
-            this.ammo[wIdx]--;
+            const armor = this.getEffectiveArmor();
+            if (!(armor.ammoSaveChance > 0 && Math.random() < armor.ammoSaveChance)) {
+                this.ammo[wIdx]--;
+            }
             this.fireCooldown = stats.fireRate;
 
             this.ui.crosshair.classList.add('firing');
@@ -1478,8 +1517,10 @@
         onCollectPickup(pk, silent = false) {
             const armor = this.getEffectiveArmor();
             if (pk.type === 'coin') {
-                this.coins += pk.value;
-                this.score += pk.value;
+                const coinMult = armor.coinBonusMult || 1.0;
+                const gain = Math.round(pk.value * coinMult);
+                this.coins += gain;
+                this.score += gain;
                 if (!silent) this.sound.playCoin();
             } else if (pk.type === 'crystal') {
                 this.crystals += pk.value;
@@ -1532,8 +1573,10 @@
             if (this.state !== 'PLAYING' || this.combat.emergencyInvulnTimer > 0) return;
             this.lastDamageTime = performance.now();
 
+            const armor = this.getEffectiveArmor();
             if (hitMeta && hitMeta.cryoSlow) {
-                this.playerCryoSlowTimer = Math.max(this.playerCryoSlowTimer, hitMeta.cryoSlow);
+                const cryoScale = Math.max(0.05, 1 - (armor.cryoResist || 0));
+                this.playerCryoSlowTimer = Math.max(this.playerCryoSlowTimer, hitMeta.cryoSlow * cryoScale);
             }
             if (hitMeta && hitMeta.empDrain > 0) {
                 this.combat.polymerEnergy = Math.max(0, this.combat.polymerEnergy - hitMeta.empDrain);
@@ -1549,7 +1592,6 @@
             }
             const extraHeat = (hitMeta && (hitMeta.isPyro || hitMeta.isAcid)) ? 1.16 : 1.0;
 
-            const armor = this.getEffectiveArmor();
             let effective = amount * extraHeat * (1 - armor.damageReduction);
             if (this.combat.aegisShieldTimer > 0) effective *= 0.15;
 

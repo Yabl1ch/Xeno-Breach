@@ -46,6 +46,7 @@
         constructor(game) {
             this.game = game;
             this.activeShopTab = 'armor';
+            this.shopArmorFilter = 'all';
             this.shopWeaponFilter = 'all';
             this.selectedModWeaponIdx = 0;
             this.selectedWeaponTargetSlot = 0;
@@ -387,10 +388,12 @@
             const c = g.combat;
             const b = g.building;
 
-            const armorReady = XB.ARMORS.some((a, i) => !g.unlockedArmors.has(i) && g.crystals >= a.costCrystals)
-                || g.crystals >= (6 + g.armorPlateLvl * 5)
-                || g.crystals >= (6 + g.armorCapLvl * 5)
-                || g.crystals >= (8 + g.armorServoLvl * 6);
+            const armorReady = XB.ARMORS.some((a, i) => !g.unlockedArmors.has(i) && g.crystals >= (a.costCrystals || 0) && g.coins >= (a.costCoins || 0))
+                || g.crystals >= XB.getArmorCoreCost(g.armorPlateLvl, 14)
+                || g.crystals >= XB.getArmorCoreCost(g.armorCapLvl, 14)
+                || g.crystals >= XB.getArmorCoreCost(g.armorServoLvl, 16)
+                || g.crystals >= XB.getArmorCoreCost(g.armorReactorLvl || 0, 16)
+                || g.crystals >= XB.getArmorCoreCost(g.armorLoaderLvl || 0, 18);
 
             const gloveReady = XB.GLOVE_POWERS.some((p, i) => {
                 if (!c.unlockedPowers.has(i)) return g.crystals >= p.costCrystals;
@@ -398,14 +401,14 @@
                 return (u.power < 8 && g.crystals >= (5 + u.power * 4))
                     || (u.area < 8 && g.crystals >= (5 + u.area * 4))
                     || (u.efficiency < 8 && g.crystals >= (5 + u.efficiency * 4));
-            }) || g.crystals >= (8 + Math.floor((c.maxPolymerEnergy - 100) / 25) * 7);
+            }) || g.crystals >= (8 + Math.floor((c.baseMaxPolymerEnergy - 100) / 25) * 7);
 
             const weaponsReady = XB.WEAPONS.some((w, i) => {
                 if (!g.unlockedWeapons.has(i)) {
                     return g.coins >= w.costCoins && g.crystals >= (w.costCrystals || 0);
                 }
                 const lvl = g.weaponLevels[i];
-                return lvl < 20 && g.coins >= (35 + lvl * 45);
+                return lvl < 20 && g.coins >= XB.getWeaponUpgradeCost(lvl);
             });
 
             let attReady = (g.coins >= 35 && g.medkitCount < g.maxMedkits) || (g.coins >= 40 && g.boostCharges < g.maxBoostCharges) || g.coins >= 150;
@@ -458,40 +461,84 @@
         _renderArmorTab() {
             const g = this.game;
             const cur = g.getEffectiveArmor();
+            const filter = this.shopArmorFilter || 'all';
             const nextLockIdx = XB.ARMORS.findIndex((_, i) => !g.unlockedArmors.has(i));
             const nextArmor = nextLockIdx !== -1 ? XB.ARMORS[nextLockIdx] : null;
+            const polyBonusBanner = (cur.polymerStorageBonus || 0) + (g.armorReactorLvl || 0) * 20;
+            const reloadPctBanner = Math.round((1 - (cur.reloadMult || 1.0)) * 100);
+
+            const formatArmorPrice = (a) => {
+                const cr = a.costCrystals || 0;
+                const cn = a.costCoins || 0;
+                if (cr > 0 && cn > 0) return `${cr} КР + ${cn} МОН`;
+                if (cn > 0) return `${cn} МОН`;
+                return `${cr} КР`;
+            };
 
             let html = `
                 <div class="shop-guide-banner">
                     <div>
                         <strong>ТЕКУЩАЯ БРОНЯ: ${cur.name}</strong>
-                        <span> • ОЗ ${cur.maxHp} • Щит ${cur.maxShield} • Защита ${Math.round(cur.damageReduction * 100)}% • БХОП до ${cur.bhopMaxSpeed} м/с</span>
+                        <span> • ОЗ ${cur.maxHp} • Щит ${cur.maxShield} • Броня ${Math.round(cur.damageReduction * 100)}% • БХОП ${cur.bhopMaxSpeed} м/с${polyBonusBanner > 0 ? ` • +${polyBonusBanner} Пол` : ''}${reloadPctBanner > 0 ? ` • Перезар. -${reloadPctBanner}%` : ''}</span>
                     </div>
-                    <span class="shop-status-pill ${nextArmor && g.crystals >= nextArmor.costCrystals ? 'price-ok' : ''}">
-                        ${nextArmor ? `Следующий класс: ${nextArmor.name} (${nextArmor.costCrystals} КР)` : 'ВСЕ КЛАССЫ ОТКРЫТЫ'}
+                    <span class="shop-status-pill ${nextArmor && g.crystals >= (nextArmor.costCrystals || 0) && g.coins >= (nextArmor.costCoins || 0) ? 'price-ok' : ''}">
+                        ${nextArmor ? `Следующий: ${nextArmor.name} (${formatArmorPrice(nextArmor)})` : `ВСЕ ${XB.ARMORS.length} МОДЕЛЕЙ ОТКРЫТЫ`}
                     </span>
                 </div>
             `;
 
             html += this._sectionHead(
                 '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
-                'КЛАССЫ ЭКЗОСКЕЛЕТОВ [8 МОДЕЛЕЙ]',
-                'Более тяжёлая броня усиливает защиту и щит, но снижает потолок БХОП'
+                `ЭКЗОСКЕЛЕТЫ И СПЕЦКОСТЮМЫ [${XB.ARMORS.length} МОДЕЛЕЙ]`,
+                'Каждая броня задаёт уникальный билд: запас Полимера, ускорение перезарядки, криты, турели, БХОП или вампиризм'
             );
 
-            html += '<div class="shop-grid">';
-            XB.ARMORS.forEach((a, idx) => {
+            html += `
+                <div class="shop-filter-row">
+                    <button type="button" class="shop-filter-btn ${filter === 'all' ? 'active' : ''}" data-afilter="all">Все модели (${XB.ARMORS.length})</button>
+                    <button type="button" class="shop-filter-btn ${filter === 'mobility' ? 'active' : ''}" data-afilter="mobility">Скорость и БХОП</button>
+                    <button type="button" class="shop-filter-btn ${filter === 'polymer' ? 'active' : ''}" data-afilter="polymer">Полимер и Перчатка</button>
+                    <button type="button" class="shop-filter-btn ${filter === 'firepower' ? 'active' : ''}" data-afilter="firepower">Огонь и Перезарядка</button>
+                    <button type="button" class="shop-filter-btn ${filter === 'defense' ? 'active' : ''}" data-afilter="defense">Танк и Инженер</button>
+                </div>
+                <div class="shop-grid">
+            `;
+
+            const filteredArmors = XB.ARMORS.map((a, idx) => ({ a, idx })).filter(({ a }) => filter === 'all' || a.roleTag === filter);
+            filteredArmors.forEach(({ a, idx }) => {
                 const unlocked = g.unlockedArmors.has(idx);
                 const equipped = g.armorIndex === idx;
-                const canAfford = !unlocked && g.crystals >= a.costCrystals;
-                const needMore = Math.max(0, a.costCrystals - g.crystals);
-                const effHp = a.maxHp + g.armorPlateLvl * 25;
-                const effShield = a.maxShield + g.armorCapLvl * 25;
+                const needCrys = a.costCrystals || 0;
+                const needCoins = a.costCoins || 0;
+                const canAfford = !unlocked && g.crystals >= needCrys && g.coins >= needCoins;
+                const missCrys = Math.max(0, needCrys - g.crystals);
+                const missCoins = Math.max(0, needCoins - g.coins);
+                const effHp = a.maxHp + g.armorPlateLvl * 25 + g.coinArmorLvl * 35;
+                const effShield = a.maxShield + g.armorCapLvl * 25 + g.coinArmorLvl * 35;
+                const priceTxt = formatArmorPrice(a);
                 const statusBadge = equipped
                     ? '<span class="shop-status-pill ready">НАДЕТО</span>'
                     : unlocked
                         ? '<span class="shop-status-pill">КУПЛЕНО</span>'
-                        : `<span class="shop-status-pill ${canAfford ? 'price-ok' : ''}">${a.costCrystals} КР</span>`;
+                        : `<span class="shop-status-pill ${canAfford ? 'price-ok' : ''}">${priceTxt}</span>`;
+
+                const missingParts = [];
+                if (missCrys > 0) missingParts.push(`+${missCrys} КР`);
+                if (missCoins > 0) missingParts.push(`+${missCoins} МОН`);
+
+                const perkTags = [];
+                if (a.polymerStorageBonus > 0) perkTags.push(`ПОЛИМЕР +${a.polymerStorageBonus}`);
+                if (a.polyRegenMult > 1.05) perkTags.push(`РЕГЕН ПОЛ x${a.polyRegenMult.toFixed(1)}`);
+                if (a.reloadMult < 0.99) perkTags.push(`ПЕРЕЗАР. -${Math.round((1 - a.reloadMult) * 100)}%`);
+                if (a.ammoMult > 1.01) perkTags.push(`ОБОЙМА +${Math.round((a.ammoMult - 1) * 100)}%`);
+                if (a.ammoSaveChance > 0) perkTags.push(`ЭКОНОМ БК ${Math.round(a.ammoSaveChance * 100)}%`);
+                if (a.critBonus > 0) perkTags.push(`КРИТ +${Math.round(a.critBonus * 100)}%`);
+                if (a.turretBuffMult > 1.01) perkTags.push(`ТУРЕЛИ +${Math.round((a.turretBuffMult - 1) * 100)}%`);
+                if (a.lifeStealOnKill > 0) perkTags.push(`ВАМПИР +${a.lifeStealOnKill}`);
+                if (a.coinBonusMult > 1.01) perkTags.push(`МОНЕТЫ +${Math.round((a.coinBonusMult - 1) * 100)}%`);
+                if (a.combatShieldRegen) perkTags.push('ЩИТ В БОЮ');
+                if (a.doubleJump) perkTags.push('2x ПРЫЖОК');
+                if (a.polymerNovaOnShieldBreak) perkTags.push('ПОЛИМЕР-НОВА');
 
                 html += `
                     <article class="shop-card ${equipped ? 'equipped' : (canAfford ? 'can-afford' : '')}">
@@ -509,11 +556,11 @@
                             <span>БРОНЯ: ${Math.round(a.damageReduction * 100)}%</span>
                             <span>БХОП: ${a.bhopMaxSpeed} м/с</span>
                             <span>СКОР: ${Math.round(a.speedMult * 100)}%</span>
-                            <span>СТРЕЙФ: ${Math.round(a.airAccelMult * 100)}%</span>
+                            ${perkTags.slice(0, 4).map(t => `<span style="color:${a.accentColor}">${t}</span>`).join('')}
                         </div>
                         <footer class="shop-card-footer">
                             <button type="button" class="shop-action-btn ${canAfford ? 'primary-buy' : (unlocked && !equipped ? 'equip-btn' : '')}" data-armor-idx="${idx}" ${(!unlocked && !canAfford) || equipped ? 'disabled' : ''}>
-                                ${equipped ? 'АКТИВНО СЕЙЧАС' : (unlocked ? 'НАДЕТЬ БРОНЮ' : (canAfford ? `КУПИТЬ (${a.costCrystals} КР)` : `НУЖНО ЕЩЁ +${needMore} КР`))}
+                                ${equipped ? 'АКТИВНО СЕЙЧАС' : (unlocked ? 'НАДЕТЬ БРОНЮ' : (canAfford ? `КУПИТЬ (${priceTxt})` : `НУЖНО ЕЩЁ ${missingParts.join(' и ')}`))}
                             </button>
                         </footer>
                     </article>
@@ -521,23 +568,27 @@
             });
             html += '</div>';
 
-            const plateCost = 6 + g.armorPlateLvl * 5;
-            const capCost = 6 + g.armorCapLvl * 5;
-            const servoCost = 8 + g.armorServoLvl * 6;
+            const plateCost = XB.getArmorCoreCost(g.armorPlateLvl, 14);
+            const capCost = XB.getArmorCoreCost(g.armorCapLvl, 14);
+            const servoCost = XB.getArmorCoreCost(g.armorServoLvl, 16);
+            const reactorCost = XB.getArmorCoreCost(g.armorReactorLvl || 0, 16);
+            const loaderCost = XB.getArmorCoreCost(g.armorLoaderLvl || 0, 18);
 
             html += this._sectionHead(
                 '<rect x="4" y="4" width="16" height="16" rx="2"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/>',
                 'ПОСТОЯННЫЕ ЯДРА КОСТЮМА',
-                'Улучшения сохраняются и действуют на ЛЮБОЙ надетой броне'
+                'Улучшения сохраняются и действуют на ЛЮБОЙ надетой броне (цена растёт с уровнем)'
             );
 
             const cores = [
                 { id: 'plate', tag: 'Прочность корпуса', lvl: g.armorPlateLvl, title: 'ТИТАНОВЫЕ ПЛАСТИНЫ', desc: '+25 к макс. Здоровью на любой надетой броне.', cost: plateCost },
                 { id: 'cap', tag: 'Ёмкость энергощита', lvl: g.armorCapLvl, title: 'КВАНТ-КОНДЕНСАТОР', desc: '+25 к макс. Энергощиту и +10% скорости регена.', cost: capCost },
-                { id: 'servo', tag: 'Динамика и БХОП', lvl: g.armorServoLvl, title: 'ГИРО-СЕРВОПРИВОДЫ', desc: '+4% к скорости бега, эйр-стрейфа и потолку БХОП.', cost: servoCost }
+                { id: 'servo', tag: 'Динамика и БХОП', lvl: g.armorServoLvl, title: 'ГИРО-СЕРВОПРИВОДЫ', desc: '+4% к скорости бега, эйр-стрейфа и потолку БХОП.', cost: servoCost },
+                { id: 'reactor', tag: 'Запас Полимера', lvl: g.armorReactorLvl || 0, title: 'ПОЛИМЕР-ЯЧЕЙКИ', desc: '+20 к макс. хранению Полимера и +8% скорости его регена.', cost: reactorCost },
+                { id: 'loader', tag: 'Скорость перезарядки', lvl: g.armorLoaderLvl || 0, title: 'СЕРВО-МАГАЗИНЫ', desc: '+3% скорость перезарядки и +1.5% темп огня на любом костюме.', cost: loaderCost }
             ];
 
-            html += '<div class="shop-grid" style="grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));">';
+            html += '<div class="shop-grid" style="grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));">';
             cores.forEach(c => {
                 const ok = g.crystals >= c.cost;
                 html += `
@@ -561,6 +612,12 @@
             html += '</div>';
 
             this.elShopContent.innerHTML = html;
+            this.elShopContent.querySelectorAll('[data-afilter]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    this.shopArmorFilter = btn.dataset.afilter;
+                    this.renderShop();
+                });
+            });
             this.elShopContent.querySelectorAll('[data-armor-idx]').forEach(btn => {
                 btn.addEventListener('click', () => { g.buyOrEquipArmor(Number(btn.dataset.armorIdx)); this.renderShop(); });
             });
@@ -665,7 +722,7 @@
                 `;
             });
 
-            const polyCost = 8 + Math.floor((c.maxPolymerEnergy - 100) / 25) * 7;
+            const polyCost = 8 + Math.floor((c.baseMaxPolymerEnergy - 100) / 25) * 7;
             const polyOk = g.crystals >= polyCost;
             html += `
                 <article class="shop-card ${polyOk ? 'can-afford' : ''}">
@@ -763,7 +820,7 @@
                 const equippedSlot = g.equippedWeaponSlots.indexOf(idx);
                 const lvl = g.weaponLevels[idx];
                 const maxed = lvl >= 20;
-                const upgCost = 35 + lvl * 45;
+                const upgCost = XB.getWeaponUpgradeCost(lvl);
                 const stats = g.combat.getWeaponStats(idx, lvl, g.equippedAttachments[idx]);
                 const needCrys = w.costCrystals || 0;
                 const canBuy = !unlocked && g.coins >= w.costCoins && g.crystals >= needCrys;
@@ -920,8 +977,8 @@
                 </div>
             `;
 
-            const dmgImpCost = 180 + g.coinDmgLvl * 110;
-            const armImpCost = 170 + g.coinArmorLvl * 105;
+            const dmgImpCost = XB.getCoinImplantCost('dmg', g.coinDmgLvl);
+            const armImpCost = XB.getCoinImplantCost('armor', g.coinArmorLvl);
             html += this._sectionHead(
                 '<circle cx="12" cy="12" r="9"/><path d="M12 7v10M9 10h6M9 14h6"/>',
                 'СИНТЕЗ КРИСТАЛЛОВ И ЗОЛОТЫЕ ИМПЛАНТЫ',
@@ -966,7 +1023,7 @@
                         </header>
                         <div>
                             <h3 class="shop-card-title">НЕЙРО-УСИЛИТЕЛЬ ОГНЯ</h3>
-                            <p class="shop-card-desc">+7% к урону ВСЕХ пушек за каждый уровень (Текущий бонус: +${g.coinDmgLvl * 7}%).</p>
+                            <p class="shop-card-desc">+6% к урону ВСЕХ пушек за каждый уровень (Текущий бонус: +${g.coinDmgLvl * 6}%).</p>
                         </div>
                         <footer class="shop-card-footer">
                             <button type="button" class="shop-action-btn ${g.coins >= dmgImpCost ? 'primary-buy' : ''}" data-cimp="dmg" ${g.coins < dmgImpCost ? 'disabled' : ''}>

@@ -1219,13 +1219,19 @@
                     if (t.empSlowTimer > 0) {
                         t.empSlowTimer = Math.max(0, t.empSlowTimer - dt);
                     }
-                    const fireDt = t.empSlowTimer > 0 ? dt * 0.45 : dt;
+                    const armorTurretMult = (gameCtx && gameCtx.armor && gameCtx.armor.turretBuffMult) ? gameCtx.armor.turretBuffMult : 1.0;
+                    const fireDt = (t.empSlowTimer > 0 ? dt * 0.45 : dt) * armorTurretMult;
                     t.spinVel = t.isGatling ? (t.empSlowTimer > 0 ? 14 : 32) : 0;
                     t.fireTimer -= fireDt;
                     if (t.fireTimer <= 0 && Math.abs(diff) < 0.45) {
                         t.fireTimer = t.fireInterval;
                         t.recoilOffset = t.isGatling ? 0.08 : 0.14;
                         muzzleWorld.set(0, 0, 1.05).applyMatrix4(t.headPivot.matrixWorld);
+                        const turretShotDmg = Math.round(t.damage * armorTurretMult);
+                        const distAlienToPlayer = (gameCtx && gameCtx.playerPos)
+                            ? Math.hypot(tp.x - gameCtx.playerPos.x, tp.z - gameCtx.playerPos.z)
+                            : 999;
+                        const canPullTurretAggro = (target._turretIgnoreTimer || 0) <= 0 && distAlienToPlayer > 28;
                         if (t.isMortar) {
                             combat._spawnShockwave(aCenter, 6.5, t.color, 0.34);
                             combat._spawnParticles(aCenter, t.color, 14, 10);
@@ -1235,14 +1241,14 @@
                                 if (splashA.dying) continue;
                                 const sp = splashA.group.position;
                                 if (Math.hypot(sp.x - aCenter.x, sp.z - aCenter.z) <= 6.5 + splashA.radius) {
-                                    combat.damageAlien(splashA, t.damage, sp.clone().add(new THREE.Vector3(0, 1.3, 0)), t.color, false, 1.75, gameCtx);
+                                    combat.damageAlien(splashA, turretShotDmg, sp.clone().add(new THREE.Vector3(0, 1.3, 0)), t.color, false, 1.75, gameCtx);
                                 }
                             }
                         } else if (t.isTesla) {
                             combat._spawnTracer(muzzleWorld, aCenter, t.color, 0.085);
                             target.shockTimer = Math.max(target.shockTimer, 1.35);
-                            if (!target.aggroTurret || target.aggroTurret.hp <= 0) target.aggroTurret = t;
-                            combat.damageAlien(target, t.damage, aCenter, t.color, false, 1.75, gameCtx);
+                            if (canPullTurretAggro && (!target.aggroTurret || target.aggroTurret.hp <= 0)) target.aggroTurret = t;
+                            combat.damageAlien(target, turretShotDmg, aCenter, t.color, false, 1.75, gameCtx);
                             let prevChain = aCenter;
                             let chains = 0;
                             for (let ci = this.enemies.aliens.length - 1; ci >= 0 && chains < 2; ci--) {
@@ -1253,7 +1259,7 @@
                                     const cCenter = cp.clone().add(new THREE.Vector3(0, 1.3 * ca.baseScale, 0));
                                     combat._spawnTracer(prevChain, cCenter, t.color, 0.065);
                                     ca.shockTimer = Math.max(ca.shockTimer, 1.0);
-                                    combat.damageAlien(ca, Math.round(t.damage * 0.78), cCenter, t.color, false, 1.75, gameCtx);
+                                    combat.damageAlien(ca, Math.round(turretShotDmg * 0.78), cCenter, t.color, false, 1.75, gameCtx);
                                     prevChain = cCenter;
                                     chains++;
                                 }
@@ -1263,10 +1269,10 @@
                             if (!t.isGatling) {
                                 target.shockTimer = Math.max(target.shockTimer, 0.45);
                             }
-                            if (!target.aggroTurret || target.aggroTurret.hp <= 0) {
+                            if (canPullTurretAggro && (!target.aggroTurret || target.aggroTurret.hp <= 0)) {
                                 target.aggroTurret = t;
                             }
-                            combat.damageAlien(target, t.damage, aCenter, t.color, false, 1.75, gameCtx);
+                            combat.damageAlien(target, turretShotDmg, aCenter, t.color, false, 1.75, gameCtx);
                         }
                         if (headOrigin.distanceTo(gameCtx.playerPos) < 42) {
                             this.sound.playTurretShot(t.isGatling);

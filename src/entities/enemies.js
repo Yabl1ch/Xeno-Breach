@@ -985,19 +985,28 @@
                 // Squad Support Abilities (Medic Repair Pulse & Shield Projector Aura)
                 this._updateSupportAbilities(a, pos, dt, combatCtx);
 
-                // 7. Movement & Role-Based Tactical AI (Turret Siege Priority + Multi-Whisker Anti-Stuck + Ramp Climbing)
+                // 7. Movement & Strict 3-Tier Tactical AI:
+                //    Priority 1: Player (always first whenever nearby or reachable)
+                //    Priority 2: Player-built Structures blocking path/LOS
+                //    Priority 3: Player Turrets (only when player is distant & turret is much closer/unguarded)
                 const dmgTurretFn = combatCtx.onDamageTurret || (combatCtx.building ? (tr, d, att) => combatCtx.building.damageTurret(tr, d, att, combatCtx) : null);
                 const enemyHeight = 2.45 * a.baseScale;
                 let playerPos = realPlayerPos;
                 let playerVel = realPlayerVel;
                 let targetTurret = null;
+                const dReal = Math.hypot(realPlayerPos.x - pos.x, realPlayerPos.z - pos.z);
+                const playerCloseOverride = dReal <= (a.cfg.isTurretHunter ? 16 : 28);
+                if (playerCloseOverride && (a.aggroTurret || a._cachedTurret)) {
+                    a.aggroTurret = null;
+                    a._cachedTurret = null;
+                }
                 const getTurretCoords = (t) => (t.pos || (t.group && t.group.position) || { x: t.x || 0, y: t.y || 0, z: t.z || 0 });
-                if (!a.exitingDoor && a._turretIgnoreTimer <= 0 && combatCtx.turrets && combatCtx.turrets.length > 0) {
-                    const maxTurretScan = a.cfg.turretAggroRange || 46;
+                if (!a.exitingDoor && !playerCloseOverride && a._turretIgnoreTimer <= 0 && combatCtx.turrets && combatCtx.turrets.length > 0) {
+                    const maxTurretScan = a.cfg.isTurretHunter ? Math.min(42, a.cfg.turretAggroRange || 42) : 26;
                     if (a.aggroTurret && a.aggroTurret.hp > 0 && combatCtx.turrets.includes(a.aggroTurret)) {
                         const tp = getTurretCoords(a.aggroTurret);
                         const dAggro = Math.hypot(tp.x - pos.x, tp.z - pos.z);
-                        if (dAggro < Math.max(56, maxTurretScan)) targetTurret = a.aggroTurret;
+                        if (dAggro <= maxTurretScan && dAggro * 1.30 < dReal) targetTurret = a.aggroTurret;
                         else a.aggroTurret = null;
                     } else {
                         a.aggroTurret = null;
@@ -1005,16 +1014,11 @@
                     if (!targetTurret) {
                         a._turretScanTimer -= rawDt;
                         if (a._turretScanTimer <= 0 || (a._cachedTurret && a._cachedTurret.hp <= 0)) {
-                            a._turretScanTimer = 0.20 + Math.random() * 0.06;
+                            a._turretScanTimer = 0.24 + Math.random() * 0.08;
                             a._cachedTurret = null;
-                            const dReal = Math.hypot(realPlayerPos.x - pos.x, realPlayerPos.z - pos.z);
                             let bestDist = Infinity;
-                            // Dedicated Saboteurs, Sappers, EMP Disruptors & Machine-Gunners actively hunt turrets!
-                            const prioDist = a.cfg.isTurretHunter
-                                ? maxTurretScan
-                                : (a.cfg.isGunner || a.cfg.isRailEnforcer || a.cfg.isPyroUnit
-                                    ? Math.min(maxTurretScan, Math.max(32, dReal * 1.45))
-                                    : Math.min(38, Math.max(22, dReal * 1.18)));
+                            // Priority 3: only peel onto an unguarded turret if player is far away and turret is clearly closer
+                            const prioDist = Math.min(maxTurretScan, dReal * 0.65);
                             for (const t of combatCtx.turrets) {
                                 if (!t || t.hp <= 0) continue;
                                 const tp = getTurretCoords(t);
@@ -1026,7 +1030,10 @@
                             }
                         }
                         if (a._cachedTurret && a._cachedTurret.hp > 0 && combatCtx.turrets.includes(a._cachedTurret)) {
-                            targetTurret = a._cachedTurret;
+                            const tp = getTurretCoords(a._cachedTurret);
+                            const dtTur = Math.hypot(tp.x - pos.x, tp.z - pos.z);
+                            if (dtTur * 1.35 < dReal) targetTurret = a._cachedTurret;
+                            else a._cachedTurret = null;
                         }
                     }
                     if (targetTurret) {
@@ -1097,11 +1104,11 @@
                         a._structTimer = 0.12 + Math.random() * 0.04;
                         a._cachedBlockingStruct = null;
                         if (combatCtx.building && combatCtx.building.structures.length > 0) {
-                            const probeDist = a.radius + 1.85;
+                            const probeDist = a.radius + (a.ranged && !hasLOS ? 3.2 : 2.2);
                             const probe = this.map.segmentHitsObstacle(
-                                pos.x, pos.y + 1.1, pos.z,
-                                pos.x + toPlayer.x * probeDist, pos.y + 1.1, pos.z + toPlayer.z * probeDist,
-                                { expand: 0.2 }
+                                pos.x, pos.y + 1.15, pos.z,
+                                pos.x + toPlayer.x * probeDist, pos.y + 1.15, pos.z + toPlayer.z * probeDist,
+                                { expand: 0.28 }
                             );
                             if (probe.hit && probe.box && probe.box.structureRef) {
                                 a._cachedBlockingStruct = probe.box.structureRef;

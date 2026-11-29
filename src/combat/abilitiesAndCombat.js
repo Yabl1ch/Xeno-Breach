@@ -35,7 +35,9 @@
             this.activeSlotIndex = 0;
 
             this.polymerEnergy = 100;
+            this.baseMaxPolymerEnergy = 100;
             this.maxPolymerEnergy = 100;
+            this.currentArmor = null;
             this.gloveCooldowns = XB.GLOVE_POWERS.map(() => 0);
             this.gloveUpgrades = XB.GLOVE_POWERS.map(() => ({ power: 1, area: 1, efficiency: 1 }));
 
@@ -124,8 +126,10 @@
             this.equippedGloveSlots = [0, 1, 2, 3, 4, 5];
             this.activeSlotIndex = 0;
 
+            this.baseMaxPolymerEnergy = 100;
             this.maxPolymerEnergy = 100;
             this.polymerEnergy = 100;
+            this.currentArmor = null;
             this.gloveCooldowns = XB.GLOVE_POWERS.map(() => 0);
             this.gloveUpgrades = XB.GLOVE_POWERS.map(() => ({ power: 1, area: 1, efficiency: 1 }));
 
@@ -140,19 +144,26 @@
             if (this.shieldDomeMesh) this.shieldDomeMesh.visible = false;
         }
 
+        syncArmorState(armor, reactorLvl = 0) {
+            this.currentArmor = armor || null;
+            const suitPolyBonus = (armor && armor.polymerStorageBonus) ? armor.polymerStorageBonus : 0;
+            this.maxPolymerEnergy = this.baseMaxPolymerEnergy + suitPolyBonus + (reactorLvl || 0) * 20;
+            this.polymerEnergy = Math.min(this.maxPolymerEnergy, this.polymerEnergy);
+        }
+
         /**
-         * Computes effective weapon stats factoring Level (including +15% mag size/level!) and Attachments.
+         * Computes effective weapon stats factoring Level, Attachments, and Exosuit Armor Perks.
          */
-        getWeaponStats(weaponIdx, weaponLvl, equippedAttMap) {
+        getWeaponStats(weaponIdx, weaponLvl, equippedAttMap, armor = this.currentArmor) {
             const base = XB.WEAPONS[weaponIdx];
             const lvlOffset = Math.max(0, weaponLvl - 1);
-            let dmgMult = 1 + lvlOffset * 0.24 + Math.max(0, weaponLvl - 5) * 0.06;
-            let ammoMult = 1 + lvlOffset * 0.22; // Stronger mag growth per upgrade!
+            let dmgMult = 1 + lvlOffset * 0.11 + Math.max(0, weaponLvl - 8) * 0.03;
+            let ammoMult = (1 + lvlOffset * 0.06) * (armor && armor.ammoMult ? armor.ammoMult : 1.0);
             let spreadMult = 1.0;
             let recoilMult = 1.0;
-            let reloadMult = Math.max(0.55, 1 - lvlOffset * 0.022);
-            let rateMult = Math.max(0.62, 1 - lvlOffset * 0.02);
-            let critMult = 1.75 + (base.critBonus || 0) + lvlOffset * 0.03;
+            let reloadMult = Math.max(0.76, 1 - lvlOffset * 0.012) * (armor && armor.reloadMult ? armor.reloadMult : 1.0);
+            let rateMult = Math.max(0.76, 1 - lvlOffset * 0.012) * (armor && armor.fireRateMult ? armor.fireRateMult : 1.0);
+            let critMult = 1.75 + (base.critBonus || 0) + lvlOffset * 0.02 + (armor && armor.critBonus ? armor.critBonus : 0);
             let polyBurst = false;
             let cryoHit = 0;
             let shockHit = 0;
@@ -180,17 +191,18 @@
             }
 
             if (this.overdriveTimer > 0) {
-                dmgMult *= 1.35;
-                rateMult *= 0.66;
+                dmgMult *= 1.24;
+                rateMult *= 0.78;
             }
 
+            const minReloadFloor = base.usesPolymer ? 0.35 : 0.55;
             return {
                 damage: Math.round(base.damage * dmgMult),
                 maxAmmo: base.usesPolymer ? Math.round(this.maxPolymerEnergy) : Math.max(1, Math.round(base.maxAmmo * ammoMult)),
                 spread: base.spread * spreadMult,
                 recoilMult,
-                reloadTime: Math.max(0.28, base.reloadTime * reloadMult),
-                fireRate: Math.max(0.022, base.fireRate * rateMult),
+                reloadTime: Math.max(minReloadFloor, base.reloadTime * reloadMult),
+                fireRate: Math.max(0.032, base.fireRate * rateMult),
                 critMult,
                 polyBurst,
                 cryoHit,
@@ -769,6 +781,8 @@
                     const hitChain = new Set([firstAlien]);
                     let currPos = endPoint.clone();
                     firstAlien.shockTimer = 1.8;
+                    firstAlien._turretIgnoreTimer = Math.max(firstAlien._turretIgnoreTimer || 0, 5.5);
+                    firstAlien.aggroTurret = null;
                     if (this.damageAlien(firstAlien, stats.damage * dmgMult, endPoint, weaponCfg.color, false, stats.critMult, gameCtx)) {
                         anyKill = true;
                     }
@@ -847,6 +861,8 @@
                         }
 
                         hitAliensThisRay.add(alien);
+                        alien._turretIgnoreTimer = Math.max(alien._turretIgnoreTimer || 0, 5.5);
+                        alien.aggroTurret = null;
                         if (weaponCfg.empWeapon) {
                             alien._shieldedTimer = 0;
                             alien._revealTimer = 4.0;
@@ -1078,7 +1094,13 @@
                 alien.deathTimer = 0.65;
                 this.sound.playAlienDeath();
 
-                this.polymerEnergy = Math.min(this.maxPolymerEnergy, this.polymerEnergy + (alien.cfg.isBoss ? 36 : 10));
+                const polyKillGain = (alien.cfg.isBoss ? 36 : 10) * (gameCtx && gameCtx.armor && gameCtx.armor.polyRegenMult ? Math.min(1.5, 0.75 + gameCtx.armor.polyRegenMult * 0.25) : 1.0);
+                this.polymerEnergy = Math.min(this.maxPolymerEnergy, this.polymerEnergy + polyKillGain);
+
+                if (gameCtx && gameCtx.armor && gameCtx.armor.lifeStealOnKill > 0 && typeof gameCtx.restoreHpAndShield === 'function') {
+                    const steal = gameCtx.armor.lifeStealOnKill;
+                    gameCtx.restoreHpAndShield(steal, Math.round(steal * 0.8));
+                }
 
                 if (alien.freezeTimer > 0) {
                     this._spawnParticles(alien.group.position.clone().add(new THREE.Vector3(0, 1.5, 0)), 0x67e8f9, 18, 11);
@@ -1294,7 +1316,8 @@
         update(dt, gameCtx) {
             const { playerPos, playerEyeHeight, armor } = gameCtx;
 
-            this.polymerEnergy = Math.min(this.maxPolymerEnergy, this.polymerEnergy + 6.2 * dt);
+            const polyRegenRate = 6.2 * (armor && armor.polyRegenMult ? armor.polyRegenMult : 1.0);
+            this.polymerEnergy = Math.min(this.maxPolymerEnergy, this.polymerEnergy + polyRegenRate * dt);
 
             for (let i = 0; i < this.gloveCooldowns.length; i++) {
                 if (this.gloveCooldowns[i] > 0) this.gloveCooldowns[i] = Math.max(0, this.gloveCooldowns[i] - dt);
