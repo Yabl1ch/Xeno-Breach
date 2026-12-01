@@ -108,7 +108,7 @@
                     <svg id="icon-sound-on" class="svg-icon" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
                     <svg id="icon-sound-off" class="svg-icon" style="display:none;" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
                 </button>
-                <button class="hud-btn" id="btn-pause" title="Пауза (P)">
+                <button class="hud-btn" id="btn-pause" title="Пауза и настройки (ESC / P)">
                     <svg class="svg-icon" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
                     <span>Пауза</span>
                 </button>
@@ -127,7 +127,7 @@
         <div id="pickup-toast">+1 КРИСТАЛЛ</div>
         <div id="terminal-prompt">Терминал Брони • Нажмите [B] или [F] для открытия Магазина</div>
         <div id="wall-attach-prompt"></div>
-        <div id="pointer-hint">Клик по арене • [C] Стройка стен/Гатлинга • [Q] Перчатка • [B] Магазин • [P] Пауза</div>
+        <div id="pointer-hint">Клик по арене • [C] Стройка стен/Гатлинга • [Q] Перчатка • [B] Магазин • [ESC / P] Пауза</div>
 
         <div id="build-hud-bar" class="bento-glass"></div>
 
@@ -346,12 +346,31 @@
         </div>
     </div>
 
-    <!-- ЭКРАН ПАУЗЫ -->
+    <!-- ЭКРАН ПАУЗЫ И НАСТРОЕК [ESC] -->
     <div class="overlay-screen hidden" id="pause-screen">
-        <div class="modal-card" style="max-width:520px;">
-            <div class="badge-top">СИСТЕМА НА ПАУЗЕ</div>
+        <div class="modal-card" style="max-width:540px;">
+            <div class="badge-top">СИСТЕМА НА ПАУЗЕ • НАСТРОЙКИ</div>
             <h2 class="game-title" style="font-size:32px;">ПАУЗА</h2>
-            <p class="game-subtitle">Передохните, командир. Боевые роботы штурмуют северные шлюзы.</p>
+            <p class="game-subtitle">Параметры боя и управление миссией. Нажмите [ESC] для возврата в бой.</p>
+
+            <div class="pause-settings-card" role="group" aria-label="Настройки боя">
+                <div class="pause-settings-head">
+                    <svg class="svg-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                    <span>НАСТРОЙКИ БОЯ</span>
+                </div>
+                <label class="xb-toggle-row" for="toggle-auto-wave">
+                    <span class="xb-toggle-text">
+                        <span class="xb-toggle-title">Автопродолжение волн</span>
+                        <span class="xb-toggle-desc">Следующая волна запускается сама через 3 сек без выстрела в золотой маяк</span>
+                    </span>
+                    <span class="xb-switch-wrap">
+                        <input type="checkbox" id="toggle-auto-wave" class="xb-switch-input">
+                        <span class="xb-switch-track"><span class="xb-switch-thumb"></span></span>
+                        <span class="xb-switch-state" id="toggle-auto-wave-state">ВЫКЛ</span>
+                    </span>
+                </label>
+            </div>
+
             <button class="ds-btn-primary" id="btn-resume">ПРОДОЛЖИТЬ БОЙ</button>
             <button class="ds-btn-secondary" id="btn-save-menu" style="margin-bottom:8px;">СОХРАНИТЬ И В МЕНЮ</button>
             <button class="ds-btn-secondary" id="btn-restart-pause">НАЧАТЬ ЗАНОВО</button>

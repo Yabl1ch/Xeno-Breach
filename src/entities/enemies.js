@@ -707,6 +707,8 @@
             const sz = door.spawnZ - Math.random() * 2.5;
             group.position.set(sx, 0, sz);
 
+            this._spawnSeq = (this._spawnSeq || 0) + 1;
+            const squadSlot = this._spawnSeq % 6;
             const alienObj = {
                 type,
                 cfg: base,
@@ -753,9 +755,13 @@
                 baseScale: base.scale,
                 baseEmissive: 0.16,
                 exitingDoor: door,
-                flankSign: Math.random() < 0.5 ? -1 : 1,
-                strafeSign: Math.random() < 0.5 ? -1 : 1,
-                strafeTimer: 1.5 + Math.random() * 2.0,
+                flankSign: (squadSlot % 2 === 0) ? 1 : -1,
+                strafeSign: (squadSlot % 2 === 0) ? 1 : -1,
+                formationBias: ((squadSlot % 3) - 1) * 0.24,
+                strafeTimer: 1.8 + Math.random() * 1.4,
+                _flankLockTimer: 0,
+                _noShotTime: 0,
+                _pushOverrideTimer: 0,
                 leapCooldown: 2.4 + Math.random() * 2.0,
                 leapVy: 0,
                 inAir: false,
@@ -981,6 +987,9 @@
                 if (a._shieldedTimer > 0) a._shieldedTimer = Math.max(0, a._shieldedTimer - dt);
                 if (a._revealTimer > 0) a._revealTimer = Math.max(0, a._revealTimer - dt);
                 if (a._turretIgnoreTimer > 0) a._turretIgnoreTimer = Math.max(0, a._turretIgnoreTimer - dt);
+                if (a._flankLockTimer > 0) a._flankLockTimer = Math.max(0, a._flankLockTimer - dt);
+                if (a._pushOverrideTimer > 0) a._pushOverrideTimer = Math.max(0, a._pushOverrideTimer - dt);
+                a._noShotTime = (a._noShotTime || 0) + dt;
 
                 // Squad Support Abilities (Medic Repair Pulse & Shield Projector Aura)
                 this._updateSupportAbilities(a, pos, dt, combatCtx);
@@ -1082,16 +1091,29 @@
                         a._losTimer = 0.09 + Math.random() * 0.04;
                         const muzzleY = pos.y + 1.65 * a.baseScale;
                         const targetY = playerPos.y + 1.35;
-                        a._cachedLOS = distToPlayer < 78 && this.map.hasLineOfSight(
+                        let clearLOS = distToPlayer < 78 && this.map.hasLineOfSight(
                             pos.x, muzzleY, pos.z,
                             playerPos.x, targetY, playerPos.z,
                             true
                         );
+                        if (clearLOS && a.ranged && distToPlayer > 7.5) {
+                            // Verify torso/barrel height isn't clipped by waist-high cover edge
+                            clearLOS = this.map.hasLineOfSight(
+                                pos.x, pos.y + 1.05 * a.baseScale, pos.z,
+                                playerPos.x, playerPos.y + 1.0, playerPos.z,
+                                true
+                            );
+                        }
+                        a._cachedLOS = clearLOS;
                     }
                     const hasLOS = a._cachedLOS;
 
+                    if (a.ranged && a._noShotTime > 2.1 && a._pushOverrideTimer <= 0) {
+                        a._pushOverrideTimer = 1.9;
+                    }
+
                     const desiredDist = a.ranged
-                        ? (a.cfg.isSniper ? 38 : (a.cfg.isGrenadier || a.cfg.isRocketUnit ? 27 : 21))
+                        ? (a.cfg.isSniper ? 26 : (a.cfg.isGrenadier || a.cfg.isRocketUnit ? 18 : 13.5))
                         : (a.attackRange - 0.6);
 
                     // Check if a player-crafted fortification blocks immediate path forward (staggered)
@@ -1117,12 +1139,12 @@
                     }
                     const blockingStruct = a._cachedBlockingStruct;
 
-                    // Evasive dodge when player aims straight at an agile/ranged bot!
-                    const isAimedAt = playerVel && combatCtx.cameraDir
+                    // Evasive weave only when in direct open-sight combat
+                    const isAimedAt = hasLOS && playerVel && combatCtx.cameraDir
                         ? combatCtx.cameraDir.dot(this._vTmp.set(pos.x - playerPos.x, 0, pos.z - playerPos.z).normalize()) > 0.94
                         : false;
-                    if (hasLOS && a.ranged && isAimedAt && a.strafeTimer > 0.3) {
-                        a.strafeTimer = 0.22;
+                    if (hasLOS && a.ranged && distToPlayer <= desiredDist && isAimedAt && a.strafeTimer > 0.7) {
+                        a.strafeTimer = 0.55;
                     }
 
                     if (a.meleeChargeWindup > 0) {
@@ -1157,20 +1179,24 @@
                         pos.z += moveDir.z * effSpeed * dt;
                         moving = true;
                         wantsMove = true;
-                    } else if (distToPlayer > desiredDist || !hasLOS) {
+                    } else if (distToPlayer > desiredDist || !hasLOS || a._pushOverrideTimer > 0) {
                         if (!hasLOS && !targetTurret && this.map.sampleFlowDirection(pos.x, pos.z, flowVec)) {
+                            // Follow clean BFS flow-field path around walls without side-to-side strafe jitter
                             moveDir.copy(flowVec);
-                            moveDir.x += -flowVec.z * a.strafeSign * 0.16;
-                            moveDir.z += flowVec.x * a.strafeSign * 0.16;
-                            moveDir.normalize();
                         } else {
                             moveDir.copy(toPlayer);
-                            if (!a.ranged && distToPlayer > 5.0 && distToPlayer < 36.0) {
-                                const weaveWeight = isAimedAt ? 0.72 : (a.cfg.role === 'tank' ? 0.18 : 0.48);
+                            if (hasLOS && !a.ranged && distToPlayer > 5.5 && distToPlayer < 36.0) {
+                                const weaveWeight = isAimedAt ? 0.56 : (a.cfg.role === 'tank' ? 0.14 : 0.34);
                                 const perpX = -toPlayer.z * a.flankSign;
                                 const perpZ = toPlayer.x * a.flankSign;
                                 moveDir.x += perpX * weaveWeight;
                                 moveDir.z += perpZ * weaveWeight;
+                                moveDir.normalize();
+                            } else if (hasLOS && a.ranged && distToPlayer > 11.0 && a.formationBias) {
+                                const perpX = -toPlayer.z * a.formationBias;
+                                const perpZ = toPlayer.x * a.formationBias;
+                                moveDir.x += perpX;
+                                moveDir.z += perpZ;
                                 moveDir.normalize();
                             }
                         }
@@ -1182,29 +1208,44 @@
                     } else if (a.ranged && !a.sniperAimTimer) {
                         a.strafeTimer -= dt;
                         if (a.strafeTimer <= 0) {
-                            a.strafeTimer = 1.2 + Math.random() * 1.6;
+                            a.strafeTimer = 1.6 + Math.random() * 1.4;
                             a.strafeSign *= -1;
                         }
                         const perpX = -toPlayer.z * a.strafeSign;
                         const perpZ = toPlayer.x * a.strafeSign;
-                        moveDir.set(perpX, 0, perpZ);
-                        if (distToPlayer < 13.5) {
-                            // Only backpedal if space behind isn't blocked by a wall!
-                            const backProbeDist = a.radius + 2.0;
-                            const backBlocked = this.map.segmentHitsObstacle(
-                                pos.x, pos.y + 0.85, pos.z,
-                                pos.x - toPlayer.x * backProbeDist, pos.y + 0.85, pos.z - toPlayer.z * backProbeDist,
-                                { checkEnemyBlock: true, earlyExit: true }
-                            ).hit;
-                            if (!backBlocked) {
-                                moveDir.x -= toPlayer.x * 0.72;
-                                moveDir.z -= toPlayer.z * 0.72;
+                        const sideProbeDist = a.radius + 2.1;
+                        const sideBlocked = this.map.segmentHitsObstacle(
+                            pos.x, pos.y + 0.85, pos.z,
+                            pos.x + perpX * sideProbeDist, pos.y + 0.85, pos.z + perpZ * sideProbeDist,
+                            { checkEnemyBlock: true, earlyExit: true }
+                        ).hit;
+                        if (sideBlocked) {
+                            a.strafeSign *= -1;
+                        }
+                        const effPerpX = -toPlayer.z * a.strafeSign;
+                        const effPerpZ = toPlayer.x * a.strafeSign;
+                        if (distToPlayer > 9.5) {
+                            // Keep advancing diagonally toward player instead of stalling behind cover
+                            moveDir.set(toPlayer.x * 0.52 + effPerpX * 0.82, 0, toPlayer.z * 0.52 + effPerpZ * 0.82);
+                        } else {
+                            moveDir.set(effPerpX, 0, effPerpZ);
+                            if (distToPlayer < 7.5) {
+                                const backProbeDist = a.radius + 2.0;
+                                const backBlocked = this.map.segmentHitsObstacle(
+                                    pos.x, pos.y + 0.85, pos.z,
+                                    pos.x - toPlayer.x * backProbeDist, pos.y + 0.85, pos.z - toPlayer.z * backProbeDist,
+                                    { checkEnemyBlock: true, earlyExit: true }
+                                ).hit;
+                                if (!backBlocked) {
+                                    moveDir.x -= toPlayer.x * 0.65;
+                                    moveDir.z -= toPlayer.z * 0.65;
+                                }
                             }
                         }
                         moveDir.normalize();
                         this._steerAroundObstacles(a, pos, moveDir, rawDt);
-                        pos.x += moveDir.x * effSpeed * 0.82 * dt;
-                        pos.z += moveDir.z * effSpeed * 0.82 * dt;
+                        pos.x += moveDir.x * effSpeed * 0.88 * dt;
+                        pos.z += moveDir.z * effSpeed * 0.88 * dt;
                         moving = true;
                         wantsMove = true;
                     }
@@ -1478,20 +1519,23 @@
 
             const baseAng = Math.atan2(moveDir.x, moveDir.z);
             const s = a.flankSign || 1;
-            const offsets = [0.68 * s, -0.68 * s, 1.28 * s, -1.28 * s, 1.92 * s, -1.92 * s];
+            // Prioritize committed flank direction all the way around wall corners before trying opposite side
+            const offsets = [0.48 * s, 0.92 * s, 1.38 * s, 1.80 * s, -0.85 * s, -1.38 * s, -1.80 * s];
             for (let k = 0; k < offsets.length; k++) {
                 const ang = baseAng + offsets[k];
                 const tx = Math.sin(ang);
                 const tz = Math.cos(ang);
                 const hit = this.map.segmentHitsObstacle(
                     pos.x, probeY, pos.z,
-                    pos.x + tx * (probeDist + 0.4), probeY, pos.z + tz * (probeDist + 0.4),
-                    { checkEnemyBlock: true, expand: 0.12, earlyExit: true }
+                    pos.x + tx * (probeDist + 1.15), probeY, pos.z + tz * (probeDist + 1.15),
+                    { checkEnemyBlock: true, expand: 0.14, earlyExit: true }
                 ).hit;
                 if (!hit) {
+                    if (k >= 4) a.flankSign = -s;
                     a._steerDirX = tx;
                     a._steerDirZ = tz;
-                    a._steerHoldTimer = 0.22;
+                    a._steerHoldTimer = 0.58;
+                    a._flankLockTimer = Math.max(a._flankLockTimer || 0, 2.0);
                     moveDir.set(tx, 0, tz);
                     return;
                 }
@@ -1515,19 +1559,22 @@
             if (moved < Math.max(0.24, effSpeed * 0.08)) {
                 a._stuckStrikes++;
                 if (a._stuckStrikes >= 2) {
-                    a.flankSign *= -1;
-                    a.strafeSign *= -1;
+                    if ((a._flankLockTimer || 0) <= 0) {
+                        a.flankSign *= -1;
+                        a.strafeSign *= -1;
+                        a._flankLockTimer = 2.0;
+                    }
                     const baseAng = Math.atan2(fallbackDir.x || 0, fallbackDir.z || 1);
                     const s = a.flankSign;
                     const probeY = pos.y + 0.72;
-                    const scan = [1.05 * s, -1.05 * s, 1.85 * s, -1.85 * s, 2.7 * s];
+                    const scan = [0.95 * s, 1.55 * s, 2.25 * s, -1.15 * s, -1.95 * s];
                     let escX = -fallbackDir.z * s;
                     let escZ = fallbackDir.x * s;
                     for (let k = 0; k < scan.length; k++) {
                         const ang = baseAng + scan[k];
                         const tx = Math.sin(ang);
                         const tz = Math.cos(ang);
-                        if (!this.map.segmentHitsObstacle(pos.x, probeY, pos.z, pos.x + tx * (a.radius + 3.0), probeY, pos.z + tz * (a.radius + 3.0), { checkEnemyBlock: true, earlyExit: true }).hit) {
+                        if (!this.map.segmentHitsObstacle(pos.x, probeY, pos.z, pos.x + tx * (a.radius + 3.2), probeY, pos.z + tz * (a.radius + 3.2), { checkEnemyBlock: true, earlyExit: true }).hit) {
                             escX = tx;
                             escZ = tz;
                             break;
@@ -1535,7 +1582,7 @@
                     }
                     a._unstuckDirX = escX;
                     a._unstuckDirZ = escZ;
-                    a._unstuckTimer = 0.85;
+                    a._unstuckTimer = 0.92;
                     if (a.cfg.canLeap && !a.inAir && a.leapCooldown <= 0) {
                         a.inAir = true;
                         a.leapVy = 12.2;
@@ -1785,6 +1832,7 @@
         }
 
         _fireEnemyProjectile(alien, playerPos, playerVel, kind) {
+            alien._noShotTime = 0;
             const p = alien.group.position;
             const origin = this._vOrigin.set(p.x, p.y + 1.85 * alien.baseScale, p.z);
             const turretMult = alien.cfg.turretDmgMult || 1.35;

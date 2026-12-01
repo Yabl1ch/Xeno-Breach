@@ -1376,7 +1376,12 @@
             if (this.elIntermissionBanner) {
                 this.elIntermissionBanner.classList.toggle('show', g.waveState === 'INTERMISSION');
                 if (g.waveState === 'INTERMISSION') {
-                    this.elIntermissionBanner.textContent = `ПЕРЕРЫВ • [B] МАГАЗИН • ВЫСТРЕЛИТЕ В ЗОЛОТОЙ МАЯК В НЕБЕ ДЛЯ ВОЛНЫ ${g.wave + 1}`;
+                    if (g.autoNextWave) {
+                        const leftSec = Math.max(0.1, g.autoWaveTimer || 0.1).toFixed(1);
+                        this.elIntermissionBanner.textContent = `ПЕРЕРЫВ • АВТОСТАРТ ВОЛНЫ ${g.wave + 1} ЧЕРЕЗ ${leftSec}С • [B] МАГАЗИН • [ESC] НАСТРОЙКИ`;
+                    } else {
+                        this.elIntermissionBanner.textContent = `ПЕРЕРЫВ • [B] МАГАЗИН • ВЫСТРЕЛИТЕ В ЗОЛОТОЙ МАЯК В НЕБЕ ДЛЯ ВОЛНЫ ${g.wave + 1}`;
+                    }
                 }
             }
 

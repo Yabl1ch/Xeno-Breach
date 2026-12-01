@@ -1313,12 +1313,17 @@
                     let bestD = curD;
                     let vx = 0, vz = 0;
                     for (let d = 0; d < 8; d++) {
-                        const nx = x + dxArr[d];
-                        const nz = z + dzArr[d];
+                        const ox = dxArr[d];
+                        const oz = dzArr[d];
+                        const nx = x + ox;
+                        const nz = z + oz;
                         if (nx < 0 || nx >= dim || nz < 0 || nz >= dim) continue;
+                        if (ox !== 0 && oz !== 0) {
+                            if (this.navBlocked[rowOff + nx] || this.navBlocked[nz * dim + x]) continue;
+                        }
                         const nd = this.flowDist[nz * dim + nx];
                         if (nd !== -1 && nd < bestD) {
-                            bestD = nd; vx = dxArr[d]; vz = dzArr[d];
+                            bestD = nd; vx = ox; vz = oz;
                         }
                     }
                     const len = Math.hypot(vx, vz);
@@ -1611,6 +1616,7 @@
                     }
                 }
             }
+            this._hasComputedFlow = false;
         }
     }
 

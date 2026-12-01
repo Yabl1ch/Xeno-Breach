@@ -35,6 +35,9 @@
             this.coinDmgLvl = 0;
             this.coinArmorLvl = 0;
             this._autoSaveTimer = 12;
+            const savedSettings = this.loadSettings();
+            this.autoNextWave = Boolean(savedSettings.autoNextWave);
+            this.autoWaveTimer = 0;
 
             this.hp = 100;
             this.shield = 90;
@@ -362,7 +365,7 @@
                     if (e.code === 'KeyY' && !wasDown) this.combat.castGloveSlot(5, this.getCombatContext());
 
                     if ((e.code === 'KeyB' || e.code === 'Tab') && !wasDown) this.openShop();
-                    if (e.code === 'KeyP' && !wasDown) this.pauseGame();
+                    if ((e.code === 'KeyP' || e.code === 'Escape') && !wasDown) this.pauseGame();
                 } else if (this.state === 'SHOP' && !wasDown) {
                     if (e.code === 'KeyB' || e.code === 'Tab' || e.code === 'Escape') this.closeShop();
                 } else if (this.state === 'PAUSED' && !wasDown) {
@@ -507,7 +510,14 @@
                 if (this.ui.refreshSaveMenuUI) this.ui.refreshSaveMenuUI();
             });
             document.getElementById('btn-restart').addEventListener('click', () => this.startGame());
-            document.getElementById('btn-restart-pause').addEventListener('click', () => this.startGame());
+            const btnRestartPause = document.getElementById('btn-restart-pause');
+            if (btnRestartPause) btnRestartPause.addEventListener('click', () => this.startGame());
+            const toggleAutoWave = document.getElementById('toggle-auto-wave');
+            if (toggleAutoWave) {
+                toggleAutoWave.addEventListener('change', (e) => {
+                    this.setAutoNextWave(Boolean(e.target.checked));
+                });
+            }
             document.getElementById('btn-pause').addEventListener('click', () => { if (this.state === 'PLAYING') this.pauseGame(); });
             document.getElementById('btn-shop').addEventListener('click', () => { if (this.state === 'PLAYING') this.openShop(); });
 
@@ -726,6 +736,46 @@
             }
         }
 
+        loadSettings() {
+            const raw = this._storageGet('xeno_breach_settings_v1');
+            const fallback = { autoNextWave: false };
+            if (!raw) return fallback;
+            try {
+                const parsed = JSON.parse(raw);
+                return { ...fallback, ...(parsed || {}) };
+            } catch (err) {
+                XB.log.warn('Save', 'Corrupt settings reset', err);
+                return fallback;
+            }
+        }
+
+        saveSettings() {
+            return this._storageSet('xeno_breach_settings_v1', JSON.stringify({
+                autoNextWave: Boolean(this.autoNextWave)
+            }));
+        }
+
+        setAutoNextWave(enabled) {
+            this.autoNextWave = Boolean(enabled);
+            this.saveSettings();
+            if (this.autoNextWave && this.waveState === 'INTERMISSION' && this.autoWaveTimer <= 0) {
+                this.autoWaveTimer = 3.0;
+            }
+            this._syncPauseSettingsUI();
+            if (this.ui) this.ui.syncHUD();
+            this.showToast(
+                this.autoNextWave ? 'АВТОПРОДОЛЖЕНИЕ ВОЛН: ВКЛ' : 'АВТОПРОДОЛЖЕНИЕ ВОЛН: ВЫКЛ',
+                this.autoNextWave ? '#4ade80' : '#94a3b8'
+            );
+        }
+
+        _syncPauseSettingsUI() {
+            const cb = document.getElementById('toggle-auto-wave');
+            const st = document.getElementById('toggle-auto-wave-state');
+            if (cb) cb.checked = Boolean(this.autoNextWave);
+            if (st) st.textContent = this.autoNextWave ? 'ВКЛ' : 'ВЫКЛ';
+        }
+
         _commitMetaRecords(countAsCompletedRun = false) {
             const meta = this.getMetaRecords();
             meta.bestScore = Math.max(meta.bestScore || 0, this.score || 0);
@@ -905,6 +955,7 @@
 
             if (snap.waveState === 'INTERMISSION') {
                 this.waveState = 'INTERMISSION';
+                this.autoWaveTimer = this.autoNextWave ? 3.2 : 0;
                 this.waveSpawning = false;
                 this.enemiesToSpawn = [];
                 this.map.setWaveButtonsVisible(true);
@@ -932,6 +983,7 @@
             if (this.ui.elSniperScope) this.ui.elSniperScope.classList.add('hidden');
             this.ui.crosshair.style.opacity = '1';
             this.ui.elChargeWrap.classList.remove('show');
+            this._syncPauseSettingsUI();
             this.ui.pauseScreen.classList.remove('hidden');
             this._exitPointerLockSafe();
         }
@@ -1421,6 +1473,7 @@
         _startWave(waveNum) {
             this.wave = waveNum;
             this.waveState = 'COMBAT';
+            this.autoWaveTimer = 0;
             this.enemiesToSpawn = [];
             this.map.resetBarrels();
             this.map.setWaveButtonsVisible(false);
@@ -1896,8 +1949,9 @@
                     }
                     if (this.enemiesToSpawn.length === 0) this.waveSpawning = false;
                 } else if (this.enemies.getAliveCount() === 0) {
-                    // Enter Relaxed Intermission: Auto-vacuum all Coins & Crystals + Auto-repair permanent forts!
+                    // Enter Intermission: Auto-vacuum all Coins & Crystals + Auto-repair permanent forts!
                     this.waveState = 'INTERMISSION';
+                    this.autoWaveTimer = this.autoNextWave ? 3.2 : 0;
                     this.map.setWaveButtonsVisible(true);
                     const swept = this.combat.collectRemainingWaveLoot(this.getCombatContext());
                     const repaired = this.building.repairAllPermanentStructures();
@@ -1915,11 +1969,20 @@
                     const totalNewCrystals = waveCrystalBonus + swept.crystals;
                     const lootTag = swept.count > 0 ? ` (в т.ч. автосбор ${swept.coins}М / ${swept.crystals}КР)` : '';
                     const repTag = repaired > 0 ? ` • Починено укреплений: ${repaired}` : '';
+                    const nextWaveHint = this.autoNextWave
+                        ? `Автостарт Волны ${this.wave + 1} через 3.2с (или выстрелите в маяк)!`
+                        : `Выстрелите в маяк для Волны ${this.wave + 1}!`;
                     this.showBanner(
                         `ВОЛНА ${this.wave} ОТБИТА!`,
-                        `+${totalNewCrystals} Кристаллов, +${totalNewCoins} Монет${lootTag}${repTag} • Выстрелите в маяк для Волны ${this.wave + 1}!`
+                        `+${totalNewCrystals} Кристаллов, +${totalNewCoins} Монет${lootTag}${repTag} • ${nextWaveHint}`
                     );
                     this.ui.syncHUD();
+                }
+            } else if (this.waveState === 'INTERMISSION' && this.autoNextWave) {
+                this.autoWaveTimer -= rawDt;
+                if (this.autoWaveTimer <= 0) {
+                    this.autoWaveTimer = 0;
+                    this.onWaveButtonHit();
                 }
             }
 
