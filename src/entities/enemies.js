@@ -833,6 +833,78 @@
             if (bossRing) bossRing.userData.noHitbox = true;
             if (bossOuterRing) bossOuterRing.userData.noHitbox = true;
 
+            if (XB.mergeStaticGeometries && !this._disableBoneMerge) {
+                if (!this._boneGeoCache) this._boneGeoCache = new Map();
+                const keepAnimated = new Set([coreGlow, backTurbine, ammoDrum, gunBarrelsR, gunBarrelsL, sawL, sawR, bombCore, gravRing, medicHalo, shieldAuraRing, iceShell, bossRing, bossOuterRing]);
+                for (let tIdx = 0; tIdx < thrusterGlows.length; tIdx++) keepAnimated.add(thrusterGlows[tIdx]);
+
+                const pivots = [
+                    hipPivot,
+                    torsoPivot,
+                    headGroup,
+                    armL,
+                    armR,
+                    legL.legPivot,
+                    legL.shinPivot,
+                    legR.legPivot,
+                    legR.shinPivot
+                ];
+                const matRoleIds = new Map();
+                matRoleIds.set(skinMat, 'skin');
+                matRoleIds.set(armorMat, 'armor');
+                matRoleIds.set(armorTrimMat, 'trim');
+                matRoleIds.set(servoMat, 'servo');
+                matRoleIds.set(eyeMat, 'eye');
+
+                for (let pi = 0; pi < pivots.length; pi++) {
+                    const piv = pivots[pi];
+                    if (!piv || !piv.children || piv.children.length < 2) continue;
+                    const buckets = new Map();
+                    for (let ci = 0; ci < piv.children.length; ci++) {
+                        const ch = piv.children[ci];
+                        if (!ch.isMesh || keepAnimated.has(ch) || !ch.geometry || !ch.geometry.attributes || !ch.geometry.attributes.position) continue;
+                        const role = matRoleIds.get(ch.material) || 'other';
+                        if (role === 'other') continue;
+                        const hp = ch.userData.hitPart || 'body';
+                        const isSh = ch.userData.isEnemyShield ? 1 : 0;
+                        const noHb = ch.userData.noHitbox ? 1 : 0;
+                        const cs = ch.castShadow ? 1 : 0;
+                        const bKey = `${role}|${hp}|${isSh}|${noHb}|${cs}`;
+                        let b = buckets.get(bKey);
+                        if (!b) {
+                            b = { material: ch.material, hitPart: hp, isShield: Boolean(isSh), noHitbox: Boolean(noHb), castShadow: Boolean(cs), bKey, meshes: [] };
+                            buckets.set(bKey, b);
+                        }
+                        b.meshes.push(ch);
+                    }
+                    buckets.forEach(b => {
+                        if (b.meshes.length < 2) return;
+                        const cacheKey = `${type}_${pi}_${b.bKey}`;
+                        let mergedGeo = this._boneGeoCache.get(cacheKey);
+                        if (!mergedGeo) {
+                            const entries = [];
+                            for (let mi = 0; mi < b.meshes.length; mi++) {
+                                const m = b.meshes[mi];
+                                if (typeof m.updateMatrix === 'function') m.updateMatrix();
+                                entries.push({ geometry: m.geometry, matrix: m.matrix });
+                            }
+                            mergedGeo = XB.mergeStaticGeometries(entries);
+                            if (mergedGeo) this._boneGeoCache.set(cacheKey, mergedGeo);
+                        }
+                        if (!mergedGeo) return;
+                        const combined = new THREE.Mesh(mergedGeo, b.material);
+                        combined.castShadow = b.castShadow;
+                        combined.userData.hitPart = b.hitPart;
+                        if (b.isShield) combined.userData.isEnemyShield = true;
+                        if (b.noHitbox) combined.userData.noHitbox = true;
+                        piv.add(combined);
+                        for (let mi = 0; mi < b.meshes.length; mi++) {
+                            piv.remove(b.meshes[mi]);
+                        }
+                    });
+                }
+            }
+
             const skinMeshes = [];
             const hitMeshes = [];
             group.traverse(child => {

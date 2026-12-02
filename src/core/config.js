@@ -27,6 +27,62 @@
     };
 
     /**
+     * Merges an array of { geometry, matrix } into a single non-indexed THREE.BufferGeometry.
+     * Safely returns null in headless/stub environments without BufferAttribute arrays.
+     */
+    XB.mergeStaticGeometries = function (entries) {
+        if (!entries || entries.length === 0 || typeof THREE === 'undefined' || !THREE.BufferGeometry || !THREE.BufferAttribute) {
+            return null;
+        }
+        const prepared = [];
+        let totalVerts = 0;
+        let anyUv = false;
+
+        for (let i = 0; i < entries.length; i++) {
+            const ent = entries[i];
+            const src = ent && ent.geometry;
+            if (!src || !src.attributes || !src.attributes.position || !src.attributes.position.array) return null;
+            const g = src.index ? src.toNonIndexed() : src.clone();
+            if (ent.matrix) g.applyMatrix4(ent.matrix);
+            if (!g.attributes.normal) g.computeVertexNormals();
+            if (g.attributes.uv && g.attributes.uv.array) anyUv = true;
+            const count = g.attributes.position.count;
+            totalVerts += count;
+            prepared.push(g);
+        }
+        if (totalVerts <= 0) return null;
+
+        const posOut = new Float32Array(totalVerts * 3);
+        const normOut = new Float32Array(totalVerts * 3);
+        const uvOut = anyUv ? new Float32Array(totalVerts * 2) : null;
+        let vOffset = 0;
+
+        for (let i = 0; i < prepared.length; i++) {
+            const g = prepared[i];
+            const posAttr = g.attributes.position;
+            const normAttr = g.attributes.normal;
+            const count = posAttr.count;
+            posOut.set(posAttr.array.subarray(0, count * 3), vOffset * 3);
+            if (normAttr && normAttr.array) {
+                normOut.set(normAttr.array.subarray(0, count * 3), vOffset * 3);
+            }
+            if (uvOut && g.attributes.uv && g.attributes.uv.array) {
+                uvOut.set(g.attributes.uv.array.subarray(0, count * 2), vOffset * 2);
+            }
+            vOffset += count;
+            if (g.dispose) g.dispose();
+        }
+
+        const merged = new THREE.BufferGeometry();
+        merged.setAttribute('position', new THREE.BufferAttribute(posOut, 3));
+        merged.setAttribute('normal', new THREE.BufferAttribute(normOut, 3));
+        if (uvOut) merged.setAttribute('uv', new THREE.BufferAttribute(uvOut, 2));
+        if (merged.computeBoundingBox) merged.computeBoundingBox();
+        if (merged.computeBoundingSphere) merged.computeBoundingSphere();
+        return merged;
+    };
+
+    /**
      * 4 Attachment slots per weapon, 5 balanced tiers purchasable with Coins.
      */
     XB.ATTACHMENTS = {

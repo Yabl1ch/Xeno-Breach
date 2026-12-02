@@ -29,7 +29,26 @@
 
             this.structures = [];
             this.turrets = [];
+            this._shieldStructs = [];
+            this._repairStructs = [];
             this.hoveredStructure = null;
+
+            const hasRealThreeBuffers = Boolean(typeof THREE !== 'undefined' && typeof THREE.InstancedMesh === 'function' && typeof THREE.BufferAttribute === 'function' && XB.mergeStaticGeometries);
+            this._useInstancedTurrets = hasRealThreeBuffers;
+            this._useStructChunks = hasRealThreeBuffers;
+            this._chunkDim = 4;
+            this._chunkCell = 48.0;
+            this._chunkHalf = 96.0;
+            this._chunkStructs = Array.from({ length: 16 }, () => []);
+            this._chunkMeshes = Array.from({ length: 16 }, () => []);
+            this._dirtyChunks = new Set();
+            this._deferChunkFlush = false;
+            this._deferNavRefresh = false;
+            this._fxTick = 0;
+
+            if (this._useInstancedTurrets) {
+                this._initTurretBatcher(1024);
+            }
 
             this.previewValid = false;
             this.previewPos = new THREE.Vector3();
@@ -64,14 +83,27 @@
             this.maxTurrets = 4;
 
             for (const s of this.structures) {
-                this.scene.remove(s.group);
+                if (s.group && s.group.parent) this.scene.remove(s.group);
             }
             this.structures = [];
+            this._shieldStructs = [];
+            this._repairStructs = [];
+            for (let c = 0; c < this._chunkStructs.length; c++) {
+                this._chunkStructs[c].length = 0;
+                const cMeshes = this._chunkMeshes[c];
+                for (let mi = 0; mi < cMeshes.length; mi++) {
+                    this.scene.remove(cMeshes[mi]);
+                    if (cMeshes[mi].geometry && cMeshes[mi].geometry.dispose) cMeshes[mi].geometry.dispose();
+                }
+                cMeshes.length = 0;
+            }
+            this._dirtyChunks.clear();
 
             for (const t of this.turrets) {
-                this.scene.remove(t.group);
+                if (t.group && t.group.parent) this.scene.remove(t.group);
             }
             this.turrets = [];
+            if (this._useInstancedTurrets) this._syncTurretInstances();
             this.hoveredStructure = null;
             this.previewGroup.visible = false;
             this.map.clearDynamicStructures();
@@ -341,6 +373,92 @@
             return repaired;
         }
 
+        _structChunkIndex(x, z) {
+            const cx = Math.max(0, Math.min(this._chunkDim - 1, Math.floor((x + this._chunkHalf) / this._chunkCell)));
+            const cz = Math.max(0, Math.min(this._chunkDim - 1, Math.floor((z + this._chunkHalf) / this._chunkCell)));
+            return cz * this._chunkDim + cx;
+        }
+
+        _flushDirtyStructureChunks() {
+            if (!this._useStructChunks || this._dirtyChunks.size === 0) return;
+            const matIds = this._chunkMatIds || (this._chunkMatIds = new Map());
+            let nextMatId = this._chunkNextMatId || 1;
+            const removedCoverSet = new Set();
+
+            this._dirtyChunks.forEach(cIdx => {
+                const oldMeshes = this._chunkMeshes[cIdx];
+                for (let i = 0; i < oldMeshes.length; i++) {
+                    const om = oldMeshes[i];
+                    this.scene.remove(om);
+                    if (om.userData.isCover) removedCoverSet.add(om);
+                    if (om.geometry && om.geometry.dispose) om.geometry.dispose();
+                }
+                oldMeshes.length = 0;
+
+                const list = this._chunkStructs[cIdx];
+                if (!list || list.length === 0) return;
+
+                const buckets = new Map();
+                for (let si = 0; si < list.length; si++) {
+                    const st = list[si];
+                    if (typeof st.group.updateMatrixWorld === 'function') st.group.updateMatrixWorld(true);
+                    st.group.traverse(child => {
+                        if (!child.isMesh || !child.geometry || !child.material) return;
+                        const g = child.geometry;
+                        if (!g.attributes || !g.attributes.position) return;
+                        let mid = matIds.get(child.material);
+                        if (!mid) { mid = nextMatId++; matIds.set(child.material, mid); }
+                        const hasUv = (g.attributes.uv && g.attributes.uv.array) ? 1 : 0;
+                        const isCover = child.userData.isCover ? 1 : 0;
+                        const key = `${mid}|${hasUv}|${child.castShadow ? 1 : 0}|${child.receiveShadow ? 1 : 0}|${isCover}`;
+                        let b = buckets.get(key);
+                        if (!b) {
+                            b = { material: child.material, castShadow: Boolean(child.castShadow), receiveShadow: Boolean(child.receiveShadow), isCover: Boolean(isCover), entries: [] };
+                            buckets.set(key, b);
+                        }
+                        b.entries.push({ geometry: g, matrix: child.matrixWorld.clone() });
+                    });
+                }
+
+                buckets.forEach(bucket => {
+                    const mergedGeo = XB.mergeStaticGeometries(bucket.entries);
+                    if (!mergedGeo) return;
+                    const batch = new THREE.Mesh(mergedGeo, bucket.material);
+                    batch.castShadow = bucket.castShadow;
+                    batch.receiveShadow = bucket.receiveShadow;
+                    if (bucket.isCover) {
+                        batch.userData.isCover = true;
+                        this.map.dynamicCoverMeshes.push(batch);
+                    }
+                    this.scene.add(batch);
+                    oldMeshes.push(batch);
+                });
+            });
+
+            if (removedCoverSet.size > 0) {
+                this.map.dynamicCoverMeshes = this.map.dynamicCoverMeshes.filter(m => !removedCoverSet.has(m));
+            }
+            this._chunkNextMatId = nextMatId;
+            this._dirtyChunks.clear();
+        }
+
+        _registerBuiltStructure(structObj) {
+            this.structures.push(structObj);
+            if (this._useStructChunks) {
+                const cIdx = this._structChunkIndex(structObj.x, structObj.z);
+                structObj._chunkIdx = cIdx;
+                this._chunkStructs[cIdx].push(structObj);
+                this._dirtyChunks.add(cIdx);
+                if (!this._deferChunkFlush) this._flushDirtyStructureChunks();
+            } else {
+                for (let i = 0; i < structObj.coverMeshes.length; i++) {
+                    this.map.dynamicCoverMeshes.push(structObj.coverMeshes[i]);
+                }
+                this.scene.add(structObj.group);
+            }
+            if (!this._deferNavRefresh) this.map.refreshNavWithDynamics();
+        }
+
         _buildFortStructure(bp, x, y, z, rotIdx, rotY) {
             const group = new THREE.Group();
             group.position.set(x, y, z);
@@ -412,9 +530,7 @@
                         group.add(tread);
                     }
                 }
-                this.scene.add(group);
-
-                this.map.dynamicCoverMeshes.push(deck, supportL, supportR);
+                if (!this._useStructChunks) this.scene.add(group);
                 structObj.coverMeshes.push(deck, supportL, supportR);
 
                 let dir = 'N';
@@ -438,30 +554,30 @@
                 };
                 this.map.dynamicRamps.push(rampData);
                 structObj.rampRef = rampData;
-                this.structures.push(structObj);
+                this._registerBuiltStructure(structObj);
                 return;
             }
 
             if (bp.id === 'floor_deck' || bp.id === 'roof_cap') {
-                const slab = new THREE.Mesh(new THREE.BoxGeometry(bp.width, bp.height, bp.depth), baseMat);
+                const slab = new THREE.Mesh(this._tGeo(`slab_${bp.width}_${bp.height}_${bp.depth}`, () => new THREE.BoxGeometry(bp.width, bp.height, bp.depth)), baseMat);
                 slab.position.y = bp.height / 2;
                 slab.castShadow = true;
                 slab.receiveShadow = true;
                 slab.userData.isCover = true;
                 slab.userData.craftedStructure = structObj;
 
-                const rim = new THREE.Mesh(new THREE.BoxGeometry(bp.width + 0.08, 0.1, bp.depth + 0.08), trimMat);
+                const rim = new THREE.Mesh(this._tGeo(`slabRim_${bp.width}_${bp.depth}`, () => new THREE.BoxGeometry(bp.width + 0.08, 0.1, bp.depth + 0.08)), trimMat);
                 rim.position.y = bp.height * 0.5;
                 group.add(slab, rim);
 
                 // Diagonal steel support struts on edges
+                const braceGeo = this._tGeo('slabBrace', () => new THREE.BoxGeometry(0.28, 0.22, 0.28));
                 [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([sx, sz]) => {
-                    const brace = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.22, 0.28), frameMat);
+                    const brace = new THREE.Mesh(braceGeo, frameMat);
                     brace.position.set(sx * (bp.width / 2 - 0.22), 0.05, sz * (bp.depth / 2 - 0.22));
                     group.add(brace);
                 });
 
-                this.map.dynamicCoverMeshes.push(slab);
                 structObj.coverMeshes.push(slab);
 
                 const box = {
@@ -477,15 +593,13 @@
                 };
                 this.map.dynamicBoxes.push(box);
                 structObj.boxes.push(box);
-                this.scene.add(group);
-                this.structures.push(structObj);
-                this.map.refreshNavWithDynamics();
+                this._registerBuiltStructure(structObj);
                 return;
             }
 
             if (bp.id === 'hedgehog') {
                 // Iconic Czech Anti-Tank X-Hedgehog with Glowing Electric Razor Coils!
-                const beamGeo = new THREE.BoxGeometry(0.28, 2.75, 0.28);
+                const beamGeo = this._tGeo('hdgBeam', () => new THREE.BoxGeometry(0.28, 2.75, 0.28));
                 [
                     { rx: 0.62, rz: 0.62 },
                     { rx: -0.62, rz: 0.62 },
@@ -498,10 +612,9 @@
                     b.userData.isCover = true;
                     b.userData.craftedStructure = structObj;
                     group.add(b);
-                    this.map.dynamicCoverMeshes.push(b);
                     structObj.coverMeshes.push(b);
                 });
-                const shockRing = new THREE.Mesh(new THREE.TorusGeometry(0.75, 0.06, 6, 16), trimMat);
+                const shockRing = new THREE.Mesh(this._tGeo('hdgRing', () => new THREE.TorusGeometry(0.75, 0.06, 6, 16)), trimMat);
                 shockRing.rotation.x = Math.PI / 2;
                 shockRing.position.y = 1.05;
                 group.add(shockRing);
@@ -519,29 +632,32 @@
                 };
                 this.map.dynamicBoxes.push(box);
                 structObj.boxes.push(box);
-                this.scene.add(group);
-                this.structures.push(structObj);
-                this.map.refreshNavWithDynamics();
+                this._registerBuiltStructure(structObj);
                 return;
             }
 
             if (bp.id === 'laser_gate') {
                 // Passable Laser Barrier Gate: Players walk & shoot freely through, while blocking & damaging robots!
-                const postL = new THREE.Mesh(new THREE.BoxGeometry(0.45, bp.height, bp.depth + 0.15), frameMat);
+                const postGeo = this._tGeo(`lgPost_${bp.height}_${bp.depth}`, () => new THREE.BoxGeometry(0.45, bp.height, bp.depth + 0.15));
+                const postL = new THREE.Mesh(postGeo, frameMat);
                 postL.position.set(-bp.width / 2 + 0.22, bp.height / 2, 0);
-                const postR = postL.clone();
-                postR.position.x = bp.width / 2 - 0.22;
-                const topHeader = new THREE.Mesh(new THREE.BoxGeometry(bp.width, 0.45, bp.depth), frameMat);
+                const postR = new THREE.Mesh(postGeo, frameMat);
+                postR.position.set(bp.width / 2 - 0.22, bp.height / 2, 0);
+                const topHeader = new THREE.Mesh(this._tGeo(`lgHead_${bp.width}_${bp.depth}`, () => new THREE.BoxGeometry(bp.width, 0.45, bp.depth)), frameMat);
                 topHeader.position.y = bp.height - 0.22;
                 group.add(postL, postR, topHeader);
 
-                const laserMat = new THREE.MeshBasicMaterial({ color: bp.color, transparent: true, opacity: 0.48 });
+                const laserMat = this._tMat('lgMat_' + bp.color, () => new THREE.MeshBasicMaterial({ color: bp.color, transparent: true, opacity: 0.48 }));
+                const barGeo = this._tGeo(`lgBar_${bp.height}`, () => new THREE.CylinderGeometry(0.055, 0.055, bp.height - 0.5, 8));
                 for (let lx = -1.6; lx <= 1.6; lx += 0.8) {
-                    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, bp.height - 0.5, 8), laserMat);
+                    const bar = new THREE.Mesh(barGeo, laserMat);
                     bar.position.set(lx, bp.height / 2 - 0.1, 0);
                     group.add(bar);
                 }
-                const curtain = new THREE.Mesh(new THREE.PlaneGeometry(bp.width - 0.8, bp.height - 0.5), new THREE.MeshBasicMaterial({ color: bp.color, transparent: true, opacity: 0.16, side: 2 }));
+                const curtain = new THREE.Mesh(
+                    this._tGeo(`lgCurtain_${bp.width}_${bp.height}`, () => new THREE.PlaneGeometry(bp.width - 0.8, bp.height - 0.5)),
+                    this._tMat('lgCurtainMat_' + bp.color, () => new THREE.MeshBasicMaterial({ color: bp.color, transparent: true, opacity: 0.16, side: 2 }))
+                );
                 curtain.position.y = bp.height / 2 - 0.1;
                 group.add(curtain);
 
@@ -549,7 +665,6 @@
                     m.castShadow = true;
                     m.userData.isCover = true;
                     m.userData.craftedStructure = structObj;
-                    this.map.dynamicCoverMeshes.push(m);
                     structObj.coverMeshes.push(m);
                 });
 
@@ -567,23 +682,22 @@
                 };
                 this.map.dynamicBoxes.push(box);
                 structObj.boxes.push(box);
-                this.scene.add(group);
-                this.structures.push(structObj);
-                this.map.refreshNavWithDynamics();
+                this._registerBuiltStructure(structObj);
                 return;
             }
 
             if (bp.id === 'window_wall') {
                 // Lower wall (0..1.35m), Left & Right pillars (1.35..2.35m), Top lintel (2.35..3.4m) — REAL open shooting window!
-                const lower = new THREE.Mesh(new THREE.BoxGeometry(bp.width, 1.35, bp.depth), baseMat);
+                const lower = new THREE.Mesh(this._tGeo(`wwLow_${bp.width}_${bp.depth}`, () => new THREE.BoxGeometry(bp.width, 1.35, bp.depth)), baseMat);
                 lower.position.y = 0.675;
-                const leftP = new THREE.Mesh(new THREE.BoxGeometry(1.0, 2.05, bp.depth), frameMat);
+                const sideGeo = this._tGeo(`wwSide_${bp.depth}`, () => new THREE.BoxGeometry(1.0, 2.05, bp.depth));
+                const leftP = new THREE.Mesh(sideGeo, frameMat);
                 leftP.position.set(-bp.width / 2 + 0.5, 2.375, 0);
-                const rightP = leftP.clone();
-                rightP.position.x = bp.width / 2 - 0.5;
-                const topBeam = new THREE.Mesh(new THREE.BoxGeometry(bp.width, 0.9, bp.depth), baseMat);
+                const rightP = new THREE.Mesh(sideGeo, frameMat);
+                rightP.position.set(bp.width / 2 - 0.5, 2.375, 0);
+                const topBeam = new THREE.Mesh(this._tGeo(`wwTop_${bp.width}_${bp.depth}`, () => new THREE.BoxGeometry(bp.width, 0.9, bp.depth)), baseMat);
                 topBeam.position.y = 2.95;
-                const strip = new THREE.Mesh(new THREE.BoxGeometry(bp.width + 0.08, 0.14, bp.depth + 0.08), trimMat);
+                const strip = new THREE.Mesh(this._tGeo(`wwStrip_${bp.width}_${bp.depth}`, () => new THREE.BoxGeometry(bp.width + 0.08, 0.14, bp.depth + 0.08)), trimMat);
                 strip.position.y = 1.36;
 
                 group.add(lower, leftP, rightP, topBeam, strip);
@@ -592,7 +706,6 @@
                     m.receiveShadow = true;
                     m.userData.isCover = true;
                     m.userData.craftedStructure = structObj;
-                    this.map.dynamicCoverMeshes.push(m);
                     structObj.coverMeshes.push(m);
                 });
 
@@ -627,30 +740,32 @@
                 // Front lower armor shield (0..1.28m) lets standing players shoot & crouch [Ctrl] cleanly behind cover!
                 const wallT = 0.72;
                 const frontZ = -bp.depth / 2 + wallT / 2;
-                const fLow = new THREE.Mesh(new THREE.BoxGeometry(bp.width, 1.28, wallT), baseMat);
+                const fLow = new THREE.Mesh(this._tGeo(`bkLow_${bp.width}`, () => new THREE.BoxGeometry(bp.width, 1.28, wallT)), baseMat);
                 fLow.position.set(0, 0.64, frontZ);
-                const fTrim = new THREE.Mesh(new THREE.BoxGeometry(bp.width + 0.08, 0.14, wallT + 0.08), trimMat);
+                const fTrim = new THREE.Mesh(this._tGeo(`bkTrim_${bp.width}`, () => new THREE.BoxGeometry(bp.width + 0.08, 0.14, wallT + 0.08)), trimMat);
                 fTrim.position.set(0, 1.28, frontZ);
-                const fTop = new THREE.Mesh(new THREE.BoxGeometry(bp.width, 0.88, wallT), frameMat);
+                const fTop = new THREE.Mesh(this._tGeo(`bkTop_${bp.width}`, () => new THREE.BoxGeometry(bp.width, 0.88, wallT)), frameMat);
                 fTop.position.set(0, bp.height - 0.44, frontZ);
 
-                const roof = new THREE.Mesh(new THREE.BoxGeometry(bp.width, 0.44, bp.depth), frameMat);
+                const roof = new THREE.Mesh(this._tGeo(`bkRoof_${bp.width}_${bp.depth}`, () => new THREE.BoxGeometry(bp.width, 0.44, bp.depth)), frameMat);
                 roof.position.set(0, bp.height - 0.22, 0);
 
-                const sideL = new THREE.Mesh(new THREE.BoxGeometry(wallT, bp.height, bp.depth), baseMat);
+                const sideBGeo = this._tGeo(`bkSide_${bp.height}_${bp.depth}`, () => new THREE.BoxGeometry(wallT, bp.height, bp.depth));
+                const sideL = new THREE.Mesh(sideBGeo, baseMat);
                 sideL.position.set(-bp.width / 2 + wallT / 2, bp.height / 2, 0);
-                const sideR = sideL.clone();
-                sideR.position.x = bp.width / 2 - wallT / 2;
+                const sideR = new THREE.Mesh(sideBGeo, baseMat);
+                sideR.position.set(bp.width / 2 - wallT / 2, bp.height / 2, 0);
 
                 // Rear doorframe pilasters (leaves generous 3.6m center back doorway open to walk/bhop in!)
                 const rearZ = bp.depth / 2 - wallT / 2;
-                const backL = new THREE.Mesh(new THREE.BoxGeometry(0.95, bp.height, wallT), frameMat);
+                const backGeo = this._tGeo(`bkBack_${bp.height}`, () => new THREE.BoxGeometry(0.95, bp.height, wallT));
+                const backL = new THREE.Mesh(backGeo, frameMat);
                 backL.position.set(-bp.width / 2 + 0.48, bp.height / 2, rearZ);
-                const backR = backL.clone();
-                backR.position.x = bp.width / 2 - 0.48;
+                const backR = new THREE.Mesh(backGeo, frameMat);
+                backR.position.set(bp.width / 2 - 0.48, bp.height / 2, rearZ);
 
                 // Interior warm emerald tactical lamp bar under bunker roof
-                const lamp = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.1, 0.35), trimMat);
+                const lamp = new THREE.Mesh(this._tGeo('bkLamp', () => new THREE.BoxGeometry(2.4, 0.1, 0.35)), trimMat);
                 lamp.position.set(0, bp.height - 0.48, 0);
 
                 group.add(fLow, fTrim, fTop, roof, sideL, sideR, backL, backR, lamp);
@@ -659,7 +774,6 @@
                     m.receiveShadow = true;
                     m.userData.isCover = true;
                     m.userData.craftedStructure = structObj;
-                    this.map.dynamicCoverMeshes.push(m);
                     structObj.coverMeshes.push(m);
                 });
 
@@ -714,7 +828,6 @@
                 [wallMesh, pillarL, pillarR].forEach(m => {
                     m.userData.isCover = true;
                     m.userData.craftedStructure = structObj;
-                    this.map.dynamicCoverMeshes.push(m);
                     structObj.coverMeshes.push(m);
                 });
 
@@ -733,9 +846,7 @@
                 structObj.boxes.push(box);
             }
 
-            this.scene.add(group);
-            this.structures.push(structObj);
-            this.map.refreshNavWithDynamics();
+            this._registerBuiltStructure(structObj);
         }
 
         /**
@@ -872,6 +983,19 @@
                 coil.position.set(0, st.height * 0.65, 0);
                 st.group.add(coil);
             }
+
+            if (attId === 'shield_screen' && !st._inShieldList) {
+                st._inShieldList = true;
+                this._shieldStructs.push(st);
+            }
+            if (attId === 'repair_node' && !st._inRepairList) {
+                st._inRepairList = true;
+                this._repairStructs.push(st);
+            }
+            if (this._useStructChunks && st._chunkIdx !== undefined) {
+                this._dirtyChunks.add(st._chunkIdx);
+                if (!this._deferChunkFlush) this._flushDirtyStructureChunks();
+            }
         }
 
         damageStructure(struct, damage, attacker, combatCtx) {
@@ -926,7 +1050,7 @@
                 }
                 const ti = this.turrets.indexOf(turret);
                 if (ti !== -1) this.turrets.splice(ti, 1);
-                this.scene.remove(turret.group);
+                if (turret.group && turret.group.parent) this.scene.remove(turret.group);
                 if (combatCtx && combatCtx.showToast) {
                     combatCtx.showToast(`ТУРЕЛЬ РАЗРУШЕНА РОБОТАМИ!`, '#fb7185');
                 }
@@ -938,6 +1062,14 @@
         _destroyStructure(struct) {
             const idx = this.structures.indexOf(struct);
             if (idx !== -1) this.structures.splice(idx, 1);
+            if (struct._inShieldList) {
+                const si = this._shieldStructs.indexOf(struct);
+                if (si !== -1) this._shieldStructs.splice(si, 1);
+            }
+            if (struct._inRepairList) {
+                const ri = this._repairStructs.indexOf(struct);
+                if (ri !== -1) this._repairStructs.splice(ri, 1);
+            }
 
             const allMounted = (struct.mountedTurrets && struct.mountedTurrets.length > 0)
                 ? struct.mountedTurrets
@@ -948,7 +1080,7 @@
                 }
                 const ti = this.turrets.indexOf(mt);
                 if (ti !== -1) {
-                    this.scene.remove(mt.group);
+                    if (mt.group && mt.group.parent) this.scene.remove(mt.group);
                     this.turrets.splice(ti, 1);
                 }
             }
@@ -958,11 +1090,18 @@
             if (struct.rampRef) {
                 this.map.dynamicRamps = this.map.dynamicRamps.filter(r => r !== struct.rampRef);
             }
-            const meshSet = new Set(struct.coverMeshes);
-            this.map.dynamicCoverMeshes = this.map.dynamicCoverMeshes.filter(m => !meshSet.has(m));
-
-            this.scene.remove(struct.group);
-            this.map.refreshNavWithDynamics();
+            if (this._useStructChunks && struct._chunkIdx !== undefined) {
+                const cList = this._chunkStructs[struct._chunkIdx];
+                const ci = cList ? cList.indexOf(struct) : -1;
+                if (ci !== -1) cList.splice(ci, 1);
+                this._dirtyChunks.add(struct._chunkIdx);
+                if (!this._deferChunkFlush) this._flushDirtyStructureChunks();
+            } else {
+                const meshSet = new Set(struct.coverMeshes);
+                this.map.dynamicCoverMeshes = this.map.dynamicCoverMeshes.filter(m => !meshSet.has(m));
+                if (struct.group && struct.group.parent) this.scene.remove(struct.group);
+            }
+            if (!this._deferNavRefresh) this.map.refreshNavWithDynamics();
         }
 
         // =====================================================================
@@ -988,6 +1127,253 @@
             return m;
         }
 
+        _initTurretBatcher(capacity) {
+            if (this._tBatches) {
+                Object.values(this._tBatches).forEach(im => {
+                    if (im && im.parent) this.scene.remove(im);
+                });
+            }
+            this._turretBatchCap = capacity;
+            const steelMat = this._tMat('steel', () => new THREE.MeshStandardMaterial({ color: 0x0f1f18, metalness: 0.85, roughness: 0.26 }));
+            const whiteStdMat = this._tMat('whiteBody', () => new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.72, roughness: 0.34 }));
+            const whiteGlowMat = this._tMat('whiteGlow', () => new THREE.MeshBasicMaterial({ color: 0xffffff }));
+            const shieldMat = this._tMat('tShieldMat', () => new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.8, roughness: 0.3 }));
+            const hpBgMat = this._tMat('tHpBgMat', () => new THREE.MeshBasicMaterial({ color: 0x09130f }));
+
+            const m4 = new THREE.Matrix4();
+            const qTmp = new THREE.Quaternion();
+            const eTmp = new THREE.Euler();
+            const vPos = new THREE.Vector3();
+            const vScl = new THREE.Vector3(1, 1, 1);
+
+            const pedGeo = new THREE.CylinderGeometry(0.32, 0.42, 0.55, 10);
+            const legGeo = new THREE.BoxGeometry(0.14, 0.95, 0.18);
+            const padGeo = new THREE.BoxGeometry(0.28, 0.08, 0.28);
+
+            const heavySteelEntries = [{ geometry: pedGeo, matrix: new THREE.Matrix4().makeTranslation(0, 0.78, 0) }];
+            const heavyBodyEntries = [];
+            for (let k = 0; k < 3; k++) {
+                const ang = (k / 3) * Math.PI * 2;
+                vPos.set(Math.cos(ang) * 0.44, 0.42, Math.sin(ang) * 0.44);
+                qTmp.setFromEuler(eTmp.set(-Math.sin(ang) * 0.42, 0, Math.cos(ang) * 0.42, 'XYZ'));
+                heavySteelEntries.push({ geometry: legGeo, matrix: new THREE.Matrix4().compose(vPos, qTmp, vScl) });
+
+                vPos.set(Math.cos(ang) * 0.62, 0.04, Math.sin(ang) * 0.62);
+                heavyBodyEntries.push({ geometry: padGeo, matrix: new THREE.Matrix4().makeTranslation(vPos.x, vPos.y, vPos.z) });
+            }
+
+            const heavyBaseSteelGeo = XB.mergeStaticGeometries(heavySteelEntries);
+            const heavyBaseBodyGeo = XB.mergeStaticGeometries(heavyBodyEntries);
+            const miniBaseSteelGeo = XB.mergeStaticGeometries([{ geometry: pedGeo, matrix: new THREE.Matrix4().makeTranslation(0, 0.78, 0) }]);
+            const miniBaseBodyGeo = XB.mergeStaticGeometries([{ geometry: new THREE.CylinderGeometry(0.46, 0.56, 0.22, 10), matrix: new THREE.Matrix4().makeTranslation(0, 0.14, 0) }]);
+
+            const collarRaw = new THREE.TorusGeometry(0.36, 0.045, 6, 16);
+            collarRaw.rotateX(Math.PI / 2);
+            const collarGeo = XB.mergeStaticGeometries([{ geometry: collarRaw, matrix: new THREE.Matrix4().makeTranslation(0, 1.06, 0) }]);
+
+            const haloRaw = new THREE.TorusGeometry(0.55, 0.03, 6, 20);
+            haloRaw.rotateX(Math.PI / 2);
+            const haloGeo = XB.mergeStaticGeometries([{ geometry: haloRaw, matrix: new THREE.Matrix4().makeTranslation(0, 0.45, 0) }]);
+
+            const headBodyGeo = XB.mergeStaticGeometries([{ geometry: new THREE.BoxGeometry(0.56, 0.44, 0.72), matrix: null }]);
+            const headShieldGeo = XB.mergeStaticGeometries([{ geometry: new THREE.BoxGeometry(0.95, 0.58, 0.1), matrix: new THREE.Matrix4().makeTranslation(0, 0.08, 0.38) }]);
+            const drumRaw = new THREE.CylinderGeometry(0.24, 0.24, 0.36, 12);
+            drumRaw.rotateZ(Math.PI / 2);
+            const headDrumGeo = XB.mergeStaticGeometries([{ geometry: drumRaw, matrix: new THREE.Matrix4().makeTranslation(-0.36, -0.05, 0.02) }]);
+            const headOpticGeo = XB.mergeStaticGeometries([{ geometry: new THREE.SphereGeometry(0.14, 10, 10), matrix: new THREE.Matrix4().makeTranslation(0, 0.25, 0.24) }]);
+
+            const gatSteelRaw = new THREE.CylinderGeometry(0.105, 0.105, 0.94, 6);
+            gatSteelRaw.rotateX(Math.PI / 2);
+            const gatRingRaw = new THREE.TorusGeometry(0.115, 0.025, 6, 12);
+            const gatRingGeo = XB.mergeStaticGeometries([{ geometry: gatRingRaw, matrix: new THREE.Matrix4().makeTranslation(0, 0, 0.40) }]);
+
+            const polyBarRaw = new THREE.CylinderGeometry(0.055, 0.068, 0.82, 8);
+            polyBarRaw.rotateX(Math.PI / 2);
+            const polyGlowRaw = new THREE.CylinderGeometry(0.045, 0.045, 0.65, 8);
+            polyGlowRaw.rotateX(Math.PI / 2);
+            const polySteelGeo = XB.mergeStaticGeometries([
+                { geometry: polyBarRaw, matrix: new THREE.Matrix4().makeTranslation(-0.16, 0, 0) },
+                { geometry: polyBarRaw, matrix: new THREE.Matrix4().makeTranslation(0.16, 0, 0) }
+            ]);
+            const polyGlowGeo = XB.mergeStaticGeometries([
+                { geometry: polyGlowRaw, matrix: new THREE.Matrix4().makeTranslation(-0.16, 0.06, -0.14) },
+                { geometry: polyGlowRaw, matrix: new THREE.Matrix4().makeTranslation(0.16, 0.06, -0.14) }
+            ]);
+
+            const hpBgGeo = new THREE.BoxGeometry(1.15, 0.11, 0.08);
+            const hpFillGeo = new THREE.BoxGeometry(1.08, 0.08, 0.1);
+
+            const makeInst = (geo, mat, colored) => {
+                const im = new THREE.InstancedMesh(geo, mat, capacity);
+                im.frustumCulled = false;
+                im.count = 0;
+                if (colored) {
+                    im.setColorAt(0, new THREE.Color(0xffffff));
+                    if (im.instanceColor) im.instanceColor.needsUpdate = true;
+                }
+                this.scene.add(im);
+                return im;
+            };
+
+            this._tBatches = {
+                baseSteelHeavy: makeInst(heavyBaseSteelGeo, steelMat, false),
+                baseBodyHeavy: makeInst(heavyBaseBodyGeo, whiteStdMat, true),
+                baseSteelMini: makeInst(miniBaseSteelGeo, steelMat, false),
+                baseBodyMini: makeInst(miniBaseBodyGeo, whiteStdMat, true),
+                collar: makeInst(collarGeo, whiteGlowMat, true),
+                halo: makeInst(haloGeo, whiteGlowMat, true),
+                headBody: makeInst(headBodyGeo, whiteStdMat, true),
+                headShield: makeInst(headShieldGeo, shieldMat, false),
+                headDrum: makeInst(headDrumGeo, steelMat, false),
+                headOptic: makeInst(headOpticGeo, whiteGlowMat, true),
+                gatBarrel: makeInst(gatSteelRaw, steelMat, false),
+                gatRing: makeInst(gatRingGeo, whiteGlowMat, true),
+                polyBarrel: makeInst(polySteelGeo, steelMat, false),
+                polyGlow: makeInst(polyGlowGeo, whiteGlowMat, true),
+                hpBg: makeInst(hpBgGeo, hpBgMat, false),
+                hpFill: makeInst(hpFillGeo, whiteGlowMat, true)
+            };
+
+            this._tbM = new THREE.Matrix4();
+            this._tbP = new THREE.Vector3();
+            this._tbS = new THREE.Vector3();
+            this._tbQ = new THREE.Quaternion();
+            this._tbQ2 = new THREE.Quaternion();
+            this._tbQId = new THREE.Quaternion();
+            this._tbE = new THREE.Euler(0, 0, 0, 'YXZ');
+            this._tbZ = new THREE.Vector3(0, 0, 1);
+            this._tbV = new THREE.Vector3();
+            this._tbC = new THREE.Color();
+            void m4;
+        }
+
+        _syncTurretInstances() {
+            if (!this._useInstancedTurrets) return;
+            if (this.turrets.length > this._turretBatchCap) {
+                this._initTurretBatcher(Math.max(this._turretBatchCap * 2, this.turrets.length + 256));
+            }
+            const B = this._tBatches;
+            const m = this._tbM, p = this._tbP, sVec = this._tbS, q = this._tbQ, q2 = this._tbQ2, qId = this._tbQId, e = this._tbE, c = this._tbC;
+
+            let nBaseHeavy = 0, nBaseMini = 0, nCollar = 0, nHalo = 0;
+            let nHead = 0, nHeadGat = 0, nPoly = 0, nHp = 0;
+
+            for (let i = 0; i < this.turrets.length; i++) {
+                const t = this.turrets[i];
+                if (t.hp <= 0) continue;
+                const sc = t.isMini ? 0.94 : 1.0;
+                const yaw = t._yaw || 0;
+                const pitch = t._pitch || 0;
+
+                p.set(t.x, t.y, t.z);
+                sVec.set(sc, sc, sc);
+                m.compose(p, qId, sVec);
+
+                if (t.isMini) {
+                    B.baseSteelMini.setMatrixAt(nBaseMini, m);
+                    c.setHex(t._bodyHex);
+                    B.baseBodyMini.setMatrixAt(nBaseMini, m);
+                    B.baseBodyMini.setColorAt(nBaseMini, c);
+                    nBaseMini++;
+                } else {
+                    B.baseSteelHeavy.setMatrixAt(nBaseHeavy, m);
+                    c.setHex(t._bodyHex);
+                    B.baseBodyHeavy.setMatrixAt(nBaseHeavy, m);
+                    B.baseBodyHeavy.setColorAt(nBaseHeavy, c);
+                    nBaseHeavy++;
+                }
+
+                c.setHex(t.color);
+                B.collar.setMatrixAt(nCollar, m);
+                B.collar.setColorAt(nCollar, c);
+                nCollar++;
+
+                if (!t.isGatling) {
+                    B.halo.setMatrixAt(nHalo, m);
+                    B.halo.setColorAt(nHalo, c);
+                    nHalo++;
+                }
+
+                p.set(t.x, t.y + 1.24 * sc, t.z);
+                q.setFromEuler(e.set(pitch, yaw, 0, 'YXZ'));
+
+                sVec.set(sc * (t.isGatling ? 1.25 : 1.0), sc, sc);
+                m.compose(p, q, sVec);
+                c.setHex(t._bodyHex);
+                B.headBody.setMatrixAt(nHead, m);
+                B.headBody.setColorAt(nHead, c);
+
+                sVec.set(sc, sc, sc);
+                m.compose(p, q, sVec);
+                c.setHex(t.color);
+                B.headOptic.setMatrixAt(nHead, m);
+                B.headOptic.setColorAt(nHead, c);
+                nHead++;
+
+                // Barrel local Z offset inside headPivot transformed to world
+                const barZ = (t.isGatling ? 0.85 : 0.56) - (t.recoilOffset || 0);
+                this._tbV.set(0, 0, barZ).applyQuaternion(q).multiplyScalar(sc).add(p);
+
+                if (t.isGatling) {
+                    B.headShield.setMatrixAt(nHeadGat, m);
+                    B.headDrum.setMatrixAt(nHeadGat, m);
+
+                    q2.setFromAxisAngle(this._tbZ, t._spinAngle || 0);
+                    q.multiply(q2);
+                    m.compose(this._tbV, q, sVec);
+                    B.gatBarrel.setMatrixAt(nHeadGat, m);
+                    B.gatRing.setMatrixAt(nHeadGat, m);
+                    B.gatRing.setColorAt(nHeadGat, c);
+                    nHeadGat++;
+                } else {
+                    m.compose(this._tbV, q, sVec);
+                    B.polyBarrel.setMatrixAt(nPoly, m);
+                    B.polyGlow.setMatrixAt(nPoly, m);
+                    B.polyGlow.setColorAt(nPoly, c);
+                    nPoly++;
+                }
+
+                if (t.hp < t.maxHp && t.maxHp > 0) {
+                    const ratio = Math.max(0.02, t.hp / t.maxHp);
+                    p.set(t.x, t.y + 2.05 * sc, t.z);
+                    sVec.set(sc, sc, sc);
+                    m.compose(p, qId, sVec);
+                    B.hpBg.setMatrixAt(nHp, m);
+
+                    sVec.set(sc * ratio, sc, sc);
+                    m.compose(p, qId, sVec);
+                    c.setHex(ratio < 0.4 ? 0xf43f5e : t.color);
+                    B.hpFill.setMatrixAt(nHp, m);
+                    B.hpFill.setColorAt(nHp, c);
+                    nHp++;
+                }
+            }
+
+            const finishLayer = (im, cnt, hasCol) => {
+                im.count = cnt;
+                if (cnt > 0) {
+                    im.instanceMatrix.needsUpdate = true;
+                    if (hasCol && im.instanceColor) im.instanceColor.needsUpdate = true;
+                }
+            };
+            finishLayer(B.baseSteelHeavy, nBaseHeavy, false);
+            finishLayer(B.baseBodyHeavy, nBaseHeavy, true);
+            finishLayer(B.baseSteelMini, nBaseMini, false);
+            finishLayer(B.baseBodyMini, nBaseMini, true);
+            finishLayer(B.collar, nCollar, true);
+            finishLayer(B.halo, nHalo, true);
+            finishLayer(B.headBody, nHead, true);
+            finishLayer(B.headShield, nHeadGat, false);
+            finishLayer(B.headDrum, nHeadGat, false);
+            finishLayer(B.headOptic, nHead, true);
+            finishLayer(B.gatBarrel, nHeadGat, false);
+            finishLayer(B.gatRing, nHeadGat, true);
+            finishLayer(B.polyBarrel, nPoly, false);
+            finishLayer(B.polyGlow, nPoly, true);
+            finishLayer(B.hpBg, nHp, false);
+            finishLayer(B.hpFill, nHp, true);
+        }
+
         spawnTurret(kind, x, y, z, duration, gameCtx, customStats = null, isPermanent = false) {
             const isGatling = (kind === 'gatling' || kind === 'gatling_mini');
             const isMini = (kind === 'gatling_mini');
@@ -998,117 +1384,123 @@
             const accentHex = (customStats && customStats.colorHex)
                 ? customStats.colorHex
                 : (isGatling ? 0xf97316 : (isTesla ? 0x38bdf8 : (isMortar ? 0xfacc15 : (isRepair ? 0x34d399 : 0x4ade80))));
-            const group = new THREE.Group();
-            group.position.set(x, y, z);
+            const bodyHex = isGatling ? 0x2a1d12 : (isTesla ? 0x0c2438 : (isMortar ? 0x2c220a : 0x133829));
 
-            const steelMat = this._tMat('steel', () => new THREE.MeshStandardMaterial({ color: 0x0f1f18, metalness: 0.85, roughness: 0.26 }));
-            const bodyMat = this._tMat('body_' + kind, () => new THREE.MeshStandardMaterial({
-                color: isGatling ? 0x2a1d12 : (isTesla ? 0x0c2438 : (isMortar ? 0x2c220a : 0x133829)),
-                metalness: 0.72,
-                roughness: 0.34
-            }));
-            const glowMat = this._tMat('glow_' + accentHex, () => new THREE.MeshBasicMaterial({ color: accentHex }));
+            let group, headPivot, barrelCluster = null, hpFill = null;
+            if (this._useInstancedTurrets) {
+                group = { position: { x, y, z }, parent: null };
+                headPivot = { rotation: { x: 0, y: 0, z: 0 } };
+                barrelCluster = { position: { x: 0, y: 0, z: isGatling ? 0.85 : 0.56 }, rotation: { x: 0, y: 0, z: 0 } };
+                hpFill = { scale: { set() {} }, material: null };
+            } else {
+                group = new THREE.Group();
+                group.position.set(x, y, z);
 
-            if (!isMini) {
-                // Heavy tripod legs + stabilizer feet for ground-deployed turrets
-                const legGeo = this._tGeo('tLeg', () => new THREE.BoxGeometry(0.14, 0.95, 0.18));
-                const padGeo = this._tGeo('tPad', () => new THREE.BoxGeometry(0.28, 0.08, 0.28));
-                for (let k = 0; k < 3; k++) {
-                    const ang = (k / 3) * Math.PI * 2;
-                    const leg = new THREE.Mesh(legGeo, steelMat);
-                    leg.position.set(Math.cos(ang) * 0.44, 0.42, Math.sin(ang) * 0.44);
-                    leg.rotation.z = Math.cos(ang) * 0.42;
-                    leg.rotation.x = -Math.sin(ang) * 0.42;
-                    const pad = new THREE.Mesh(padGeo, bodyMat);
-                    pad.position.set(Math.cos(ang) * 0.62, 0.04, Math.sin(ang) * 0.62);
-                    group.add(leg, pad);
+                const steelMat = this._tMat('steel', () => new THREE.MeshStandardMaterial({ color: 0x0f1f18, metalness: 0.85, roughness: 0.26 }));
+                const bodyMat = this._tMat('body_' + kind, () => new THREE.MeshStandardMaterial({
+                    color: bodyHex,
+                    metalness: 0.72,
+                    roughness: 0.34
+                }));
+                const glowMat = this._tMat('glow_' + accentHex, () => new THREE.MeshBasicMaterial({ color: accentHex }));
+
+                if (!isMini) {
+                    const legGeo = this._tGeo('tLeg', () => new THREE.BoxGeometry(0.14, 0.95, 0.18));
+                    const padGeo = this._tGeo('tPad', () => new THREE.BoxGeometry(0.28, 0.08, 0.28));
+                    for (let k = 0; k < 3; k++) {
+                        const ang = (k / 3) * Math.PI * 2;
+                        const leg = new THREE.Mesh(legGeo, steelMat);
+                        leg.position.set(Math.cos(ang) * 0.44, 0.42, Math.sin(ang) * 0.44);
+                        leg.rotation.z = Math.cos(ang) * 0.42;
+                        leg.rotation.x = -Math.sin(ang) * 0.42;
+                        const pad = new THREE.Mesh(padGeo, bodyMat);
+                        pad.position.set(Math.cos(ang) * 0.62, 0.04, Math.sin(ang) * 0.62);
+                        group.add(leg, pad);
+                    }
+                } else {
+                    const flange = new THREE.Mesh(this._tGeo('tWallFlange', () => new THREE.CylinderGeometry(0.46, 0.56, 0.22, 10)), bodyMat);
+                    flange.position.y = 0.14;
+                    group.add(flange);
                 }
-            } else {
-                const flange = new THREE.Mesh(this._tGeo('tWallFlange', () => new THREE.CylinderGeometry(0.46, 0.56, 0.22, 10)), bodyMat);
-                flange.position.y = 0.14;
-                group.add(flange);
-            }
 
-            const pedestal = new THREE.Mesh(this._tGeo('tPed', () => new THREE.CylinderGeometry(0.32, 0.42, 0.55, 10)), steelMat);
-            pedestal.position.y = 0.78;
-            const rotCollar = new THREE.Mesh(this._tGeo('tCollar', () => new THREE.TorusGeometry(0.36, 0.045, 6, 16)), glowMat);
-            rotCollar.rotation.x = Math.PI / 2;
-            rotCollar.position.y = 1.06;
-            group.add(pedestal, rotCollar);
+                const pedestal = new THREE.Mesh(this._tGeo('tPed', () => new THREE.CylinderGeometry(0.32, 0.42, 0.55, 10)), steelMat);
+                pedestal.position.y = 0.78;
+                const rotCollar = new THREE.Mesh(this._tGeo('tCollar', () => new THREE.TorusGeometry(0.36, 0.045, 6, 16)), glowMat);
+                rotCollar.rotation.x = Math.PI / 2;
+                rotCollar.position.y = 1.06;
+                group.add(pedestal, rotCollar);
 
-            const headPivot = new THREE.Group();
-            headPivot.position.y = 1.24;
-            group.add(headPivot);
+                headPivot = new THREE.Group();
+                headPivot.position.y = 1.24;
+                group.add(headPivot);
 
-            const housing = new THREE.Mesh(this._tGeo('tHouse_' + isGatling, () => new THREE.BoxGeometry(isGatling ? 0.7 : 0.56, 0.44, 0.72)), bodyMat);
-            const opticEye = new THREE.Mesh(this._tGeo('tOptic', () => new THREE.SphereGeometry(0.14, 10, 10)), glowMat);
-            opticEye.position.set(0, 0.25, 0.24);
-            headPivot.add(housing, opticEye);
+                const housing = new THREE.Mesh(this._tGeo('tHouse_' + isGatling, () => new THREE.BoxGeometry(isGatling ? 0.7 : 0.56, 0.44, 0.72)), bodyMat);
+                const opticEye = new THREE.Mesh(this._tGeo('tOptic', () => new THREE.SphereGeometry(0.14, 10, 10)), glowMat);
+                opticEye.position.set(0, 0.25, 0.24);
+                headPivot.add(housing, opticEye);
 
-            let barrelCluster = null;
-            if (isGatling) {
-                const gunShield = new THREE.Mesh(
-                    this._tGeo('tShield', () => new THREE.BoxGeometry(0.95, 0.58, 0.1)),
-                    this._tMat('tShieldMat', () => new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.8, roughness: 0.3 }))
+                if (isGatling) {
+                    const gunShield = new THREE.Mesh(
+                        this._tGeo('tShield', () => new THREE.BoxGeometry(0.95, 0.58, 0.1)),
+                        this._tMat('tShieldMat', () => new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.8, roughness: 0.3 }))
+                    );
+                    gunShield.position.set(0, 0.08, 0.38);
+                    headPivot.add(gunShield);
+
+                    const drum = new THREE.Mesh(this._tGeo('tDrum', () => new THREE.CylinderGeometry(0.24, 0.24, 0.36, 12)), steelMat);
+                    drum.rotation.z = Math.PI / 2;
+                    drum.position.set(-0.36, -0.05, 0.02);
+                    headPivot.add(drum);
+
+                    barrelCluster = new THREE.Group();
+                    barrelCluster.position.set(0, 0, 0.85);
+                    const rotorCoreGeo = this._tGeo('tGatRotor', () => {
+                        const g = new THREE.CylinderGeometry(0.105, 0.105, 0.94, 6);
+                        g.rotateX(Math.PI / 2);
+                        return g;
+                    });
+                    const barrelCore = new THREE.Mesh(rotorCoreGeo, steelMat);
+                    const tipRing = new THREE.Mesh(this._tGeo('tGatRing', () => new THREE.TorusGeometry(0.115, 0.025, 6, 12)), glowMat);
+                    tipRing.position.z = 0.40;
+                    barrelCluster.add(barrelCore, tipRing);
+                    headPivot.add(barrelCluster);
+                } else {
+                    barrelCluster = new THREE.Group();
+                    barrelCluster.position.set(0, 0, 0.56);
+                    const polyBarGeo = this._tGeo('tPolyBar', () => new THREE.CylinderGeometry(0.055, 0.068, 0.82, 8));
+                    const polyCoreGeo = this._tGeo('tPolyCore', () => new THREE.CylinderGeometry(0.045, 0.045, 0.65, 8));
+                    [-0.16, 0.16].forEach(bx => {
+                        const bar = new THREE.Mesh(polyBarGeo, steelMat);
+                        bar.rotation.x = Math.PI / 2;
+                        bar.position.set(bx, 0, 0);
+                        const core = new THREE.Mesh(polyCoreGeo, glowMat);
+                        core.rotation.x = Math.PI / 2;
+                        core.position.set(bx, 0.06, -0.14);
+                        barrelCluster.add(bar, core);
+                    });
+                    headPivot.add(barrelCluster);
+                    const holoHalo = new THREE.Mesh(this._tGeo('tHoloHalo', () => new THREE.TorusGeometry(0.55, 0.03, 6, 20)), glowMat);
+                    holoHalo.rotation.x = Math.PI / 2;
+                    holoHalo.position.y = 0.45;
+                    group.add(holoHalo);
+                }
+
+                if (isMini) group.scale.setScalar(0.94);
+
+                const hpBg = new THREE.Mesh(
+                    this._tGeo('tHpBg', () => new THREE.BoxGeometry(1.15, 0.11, 0.08)),
+                    this._tMat('tHpBgMat', () => new THREE.MeshBasicMaterial({ color: 0x09130f }))
                 );
-                gunShield.position.set(0, 0.08, 0.38);
-                headPivot.add(gunShield);
+                hpBg.position.set(0, 2.05, 0);
+                hpFill = new THREE.Mesh(
+                    this._tGeo('tHpFill', () => new THREE.BoxGeometry(1.08, 0.08, 0.1)),
+                    this._tMat('tHpInit_' + accentHex, () => new THREE.MeshBasicMaterial({ color: accentHex }))
+                );
+                hpFill.position.set(0, 2.05, 0);
+                group.add(hpBg, hpFill);
 
-                const drum = new THREE.Mesh(this._tGeo('tDrum', () => new THREE.CylinderGeometry(0.24, 0.24, 0.36, 12)), steelMat);
-                drum.rotation.z = Math.PI / 2;
-                drum.position.set(-0.36, -0.05, 0.02);
-                headPivot.add(drum);
-
-                barrelCluster = new THREE.Group();
-                barrelCluster.position.set(0, 0, 0.85);
-                const rotorCoreGeo = this._tGeo('tGatRotor', () => {
-                    const g = new THREE.CylinderGeometry(0.105, 0.105, 0.94, 6);
-                    g.rotateX(Math.PI / 2);
-                    return g;
-                });
-                const barrelCore = new THREE.Mesh(rotorCoreGeo, steelMat);
-                const tipRing = new THREE.Mesh(this._tGeo('tGatRing', () => new THREE.TorusGeometry(0.115, 0.025, 6, 12)), glowMat);
-                tipRing.position.z = 0.40;
-                barrelCluster.add(barrelCore, tipRing);
-                headPivot.add(barrelCluster);
-            } else {
-                // Twin-barrel Polymer Plasma Sentry
-                barrelCluster = new THREE.Group();
-                barrelCluster.position.set(0, 0, 0.56);
-                const polyBarGeo = this._tGeo('tPolyBar', () => new THREE.CylinderGeometry(0.055, 0.068, 0.82, 8));
-                const polyCoreGeo = this._tGeo('tPolyCore', () => new THREE.CylinderGeometry(0.045, 0.045, 0.65, 8));
-                [-0.16, 0.16].forEach(bx => {
-                    const bar = new THREE.Mesh(polyBarGeo, steelMat);
-                    bar.rotation.x = Math.PI / 2;
-                    bar.position.set(bx, 0, 0);
-                    const core = new THREE.Mesh(polyCoreGeo, glowMat);
-                    core.rotation.x = Math.PI / 2;
-                    core.position.set(bx, 0.06, -0.14);
-                    barrelCluster.add(bar, core);
-                });
-                headPivot.add(barrelCluster);
-                const holoHalo = new THREE.Mesh(this._tGeo('tHoloHalo', () => new THREE.TorusGeometry(0.55, 0.03, 6, 20)), glowMat);
-                holoHalo.rotation.x = Math.PI / 2;
-                holoHalo.position.y = 0.45;
-                group.add(holoHalo);
+                this.scene.add(group);
             }
-
-            if (isMini) group.scale.setScalar(0.94);
-
-            // Overhead 3D Health Bar so players see when robots attack their Gatlings!
-            const hpBg = new THREE.Mesh(
-                this._tGeo('tHpBg', () => new THREE.BoxGeometry(1.15, 0.11, 0.08)),
-                this._tMat('tHpBgMat', () => new THREE.MeshBasicMaterial({ color: 0x09130f }))
-            );
-            hpBg.position.set(0, 2.05, 0);
-            const hpFill = new THREE.Mesh(
-                this._tGeo('tHpFill', () => new THREE.BoxGeometry(1.08, 0.08, 0.1)),
-                this._tMat('tHpInit_' + accentHex, () => new THREE.MeshBasicMaterial({ color: accentHex }))
-            );
-            hpFill.position.set(0, 2.05, 0);
-            group.add(hpBg, hpFill);
-
-            this.scene.add(group);
 
             const dmg = (customStats && customStats.damage !== undefined) ? customStats.damage
                 : (isGatling ? 28
@@ -1128,6 +1520,7 @@
             const tObj = {
                 kind,
                 isGatling,
+                isMini,
                 isTesla,
                 isMortar,
                 isRepair,
@@ -1147,6 +1540,10 @@
                 maxLife: permanent ? Infinity : duration,
                 fireTimer: Math.random() * 0.15,
                 _scanTimer: Math.random() * 0.25,
+                _yaw: 0,
+                _pitch: 0,
+                _spinAngle: 0,
+                _bodyHex: bodyHex,
                 _fxFlip: 0,
                 fireInterval,
                 damage: dmg,
@@ -1176,9 +1573,10 @@
                 const tempIdx = this.turrets.findIndex(t => !t.permanent);
                 if (tempIdx === -1) break;
                 const old = this.turrets.splice(tempIdx, 1)[0];
-                this.scene.remove(old.group);
+                if (old.group && old.group.parent) this.scene.remove(old.group);
             }
             this.turrets.push(tObj);
+            if (this._useInstancedTurrets && !this._deferChunkFlush) this._syncTurretInstances();
             return tObj;
         }
 
@@ -1191,8 +1589,13 @@
             const muzzleWorld = this._vMuzzle;
             const headOrigin = this._vHeadOrigin;
             const aCenter = this._vTargetCenter;
+            const turretCount = this.turrets.length;
+            const scanCdBase = turretCount > 48 ? 0.38 : 0.24;
+            let tracerBudget = turretCount > 16 ? 12 : 64;
+            let soundBudget = turretCount > 12 ? 2 : 16;
+            this._fxTick = (this._fxTick + 1) % 3;
 
-            for (let i = this.turrets.length - 1; i >= 0; i--) {
+            for (let i = turretCount - 1; i >= 0; i--) {
                 const t = this.turrets[i];
                 if (!t.permanent && Number.isFinite(t.life)) {
                     t.life -= dt;
@@ -1200,7 +1603,7 @@
                 if ((!t.permanent && t.life <= 0) || t.hp <= 0) {
                     combat._spawnParticles(aCenter.set(t.x, t.y + 1.0, t.z), t.color, 12, 8);
                     if (t.box) this.map.dynamicBoxes = this.map.dynamicBoxes.filter(b => b !== t.box);
-                    this.scene.remove(t.group);
+                    if (t.group && t.group.parent) this.scene.remove(t.group);
                     this.turrets.splice(i, 1);
                     continue;
                 }
@@ -1209,7 +1612,8 @@
 
                 // Repair Beacon ("ОАЗИС"): heals player & auto-repairs nearby structures and turrets in combat!
                 if (t.isRepair) {
-                    t.headPivot.rotation.y += dt * 1.6;
+                    t._yaw = (t._yaw || 0) + dt * 1.6;
+                    t.headPivot.rotation.y = t._yaw;
                     t.fireTimer -= dt;
                     const pDist = Math.hypot(t.x - gameCtx.playerPos.x, t.z - gameCtx.playerPos.z);
                     if (pDist < t.range && Math.abs(t.y - gameCtx.playerPos.y) < 5.0) {
@@ -1225,7 +1629,7 @@
                         for (const allyT of this.turrets) {
                             if (allyT !== t && allyT.hp > 0 && allyT.hp < allyT.maxHp && Math.hypot(allyT.x - t.x, allyT.z - t.z) <= t.range + 2) {
                                 allyT.hp = Math.min(allyT.maxHp, allyT.hp + 38);
-                                if (allyT.hpFill && allyT.maxHp > 0) {
+                                if (!this._useInstancedTurrets && allyT.hpFill && allyT.maxHp > 0) {
                                     allyT.hpFill.scale.set(Math.max(0.02, allyT.hp / allyT.maxHp), 1, 1);
                                 }
                             }
@@ -1244,7 +1648,7 @@
                     if (curDSq > rangeSq) target = null;
                 }
                 if (!target || t._scanTimer <= 0) {
-                    t._scanTimer = 0.24 + Math.random() * 0.10;
+                    t._scanTimer = scanCdBase + Math.random() * 0.16;
                     target = null;
                     const maxRangeSq = t.range * t.range;
                     const aliens = this.enemies.aliens;
@@ -1304,11 +1708,13 @@
                     const flatD = Math.hypot(dx, dz);
                     const targetPitch = -Math.atan2(dy, Math.max(0.1, flatD));
 
-                    let diff = targetYaw - t.headPivot.rotation.y;
+                    let diff = targetYaw - (t._yaw || 0);
                     while (diff > Math.PI) diff -= Math.PI * 2;
                     while (diff < -Math.PI) diff += Math.PI * 2;
-                    t.headPivot.rotation.y += diff * Math.min(1, dt * 12);
-                    t.headPivot.rotation.x += (targetPitch - t.headPivot.rotation.x) * Math.min(1, dt * 10);
+                    t._yaw = (t._yaw || 0) + diff * Math.min(1, dt * 12);
+                    t._pitch = (t._pitch || 0) + (targetPitch - (t._pitch || 0)) * Math.min(1, dt * 10);
+                    t.headPivot.rotation.y = t._yaw;
+                    t.headPivot.rotation.x = t._pitch;
 
                     if (t.empSlowTimer > 0) {
                         t.empSlowTimer = Math.max(0, t.empSlowTimer - dt);
@@ -1320,7 +1726,16 @@
                     if (t.fireTimer <= 0 && Math.abs(diff) < 0.45) {
                         t.fireTimer = t.fireInterval;
                         t.recoilOffset = t.isGatling ? 0.08 : 0.14;
-                        muzzleWorld.set(0, 0, 1.05).applyMatrix4(t.headPivot.matrixWorld);
+                        if (this._useInstancedTurrets) {
+                            const sc = t.isMini ? 0.94 : 1.0;
+                            this._tbQ.setFromEuler(this._tbE.set(t._pitch, t._yaw, 0, 'YXZ'));
+                            muzzleWorld.set(0, 0, 1.05 * sc).applyQuaternion(this._tbQ);
+                            muzzleWorld.x += t.x;
+                            muzzleWorld.y += t.y + 1.24 * sc;
+                            muzzleWorld.z += t.z;
+                        } else {
+                            muzzleWorld.set(0, 0, 1.05).applyMatrix4(t.headPivot.matrixWorld);
+                        }
                         const turretShotDmg = Math.round(t.damage * armorTurretMult);
                         const distAlienToPlayer = (gameCtx && gameCtx.playerPos)
                             ? Math.hypot(tp.x - gameCtx.playerPos.x, tp.z - gameCtx.playerPos.z)
@@ -1329,7 +1744,7 @@
                         if (t.isMortar) {
                             combat._spawnShockwave(aCenter, 6.5, t.color, 0.34);
                             combat._spawnParticles(aCenter, t.color, 10, 10);
-                            combat._spawnTracer(muzzleWorld, aCenter, t.color, 0.12);
+                            if (tracerBudget > 0) { tracerBudget--; combat._spawnTracer(muzzleWorld, aCenter, t.color, 0.12); }
                             if (!this._vSplashPt) this._vSplashPt = new THREE.Vector3();
                             for (let bi = this.enemies.aliens.length - 1; bi >= 0; bi--) {
                                 const splashA = this.enemies.aliens[bi];
@@ -1341,7 +1756,7 @@
                                 }
                             }
                         } else if (t.isTesla) {
-                            combat._spawnTracer(muzzleWorld, aCenter, t.color, 0.085);
+                            if (tracerBudget > 0) { tracerBudget--; combat._spawnTracer(muzzleWorld, aCenter, t.color, 0.085); }
                             target.shockTimer = Math.max(target.shockTimer, 1.35);
                             if (canPullTurretAggro && (!target.aggroTurret || target.aggroTurret.hp <= 0)) target.aggroTurret = t;
                             combat.damageAlien(target, turretShotDmg, aCenter, t.color, false, 1.75, gameCtx);
@@ -1355,7 +1770,7 @@
                                 const cp = ca.group.position;
                                 if (Math.hypot(cp.x - this._vChainPrev.x, cp.z - this._vChainPrev.z) <= 13.0) {
                                     this._vChainNext.set(cp.x, cp.y + 1.3 * ca.baseScale, cp.z);
-                                    combat._spawnTracer(this._vChainPrev, this._vChainNext, t.color, 0.065);
+                                    if (tracerBudget > 0) { tracerBudget--; combat._spawnTracer(this._vChainPrev, this._vChainNext, t.color, 0.065); }
                                     ca.shockTimer = Math.max(ca.shockTimer, 1.0);
                                     combat.damageAlien(ca, Math.round(turretShotDmg * 0.78), this._vChainNext, t.color, false, 1.75, gameCtx);
                                     this._vChainPrev.copy(this._vChainNext);
@@ -1363,8 +1778,8 @@
                                 }
                             }
                         } else {
-                            t._fxFlip = (t._fxFlip || 0) ^ 1;
-                            if (this.turrets.length <= 10 || t._fxFlip === 0) {
+                            if (tracerBudget > 0 && (turretCount <= 10 || (i + this._fxTick) % 3 === 0)) {
+                                tracerBudget--;
                                 combat._spawnTracer(muzzleWorld, aCenter, t.color, t.isGatling ? 0.045 : 0.075);
                             }
                             if (!t.isGatling || t.isShock) {
@@ -1375,34 +1790,47 @@
                             }
                             combat.damageAlien(target, turretShotDmg, aCenter, t.color, false, 1.75, gameCtx);
                         }
-                        if (headOrigin.distanceTo(gameCtx.playerPos) < 42) {
+                        if (soundBudget > 0 && headOrigin.distanceTo(gameCtx.playerPos) < 42) {
+                            soundBudget--;
                             this.sound.playTurretShot(t.isGatling);
                         }
                     }
                 } else {
-                    t.headPivot.rotation.y += dt * 0.7;
-                    t.headPivot.rotation.x *= Math.exp(-5 * dt);
+                    t._yaw = (t._yaw || 0) + dt * 0.7;
+                    t._pitch = (t._pitch || 0) * Math.exp(-5 * dt);
+                    t.headPivot.rotation.y = t._yaw;
+                    t.headPivot.rotation.x = t._pitch;
                     t.spinVel = Math.max(0, t.spinVel - dt * 24);
                 }
 
                 if (t.recoilOffset > 0) {
                     t.recoilOffset = Math.max(0, t.recoilOffset - dt * 1.1);
                 }
-                if (t.barrelCluster) {
+                if (t.spinVel > 0.1) {
+                    t._spinAngle = (t._spinAngle || 0) + t.spinVel * dt;
+                }
+                if (!this._useInstancedTurrets && t.barrelCluster) {
                     t.barrelCluster.position.z = (t.isGatling ? 0.85 : 0.56) - t.recoilOffset;
-                    if (t.spinVel > 0.1) t.barrelCluster.rotation.z += t.spinVel * dt;
+                    if (t.spinVel > 0.1) t.barrelCluster.rotation.z = t._spinAngle;
                 }
             }
 
-            // Crafted Wall Holo-Shield & Nano-Repair Regeneration
-            for (const st of this.structures) {
-                if (st.attachments.has('shield_screen')) {
-                    const d = Math.hypot(st.x - gameCtx.playerPos.x, st.z - gameCtx.playerPos.z);
-                    if (d < 6.5 && Math.abs(st.y - gameCtx.playerPos.y) < 3.5) {
-                        gameCtx.restoreShieldSilent(9 * dt);
-                    }
+            if (this._useInstancedTurrets) {
+                this._syncTurretInstances();
+            }
+
+            // Crafted Wall Holo-Shield & Nano-Repair Regeneration (O(#upgraded) pre-filtered lists!)
+            for (let si = 0; si < this._shieldStructs.length; si++) {
+                const st = this._shieldStructs[si];
+                if (st.hp <= 0) continue;
+                const d = Math.hypot(st.x - gameCtx.playerPos.x, st.z - gameCtx.playerPos.z);
+                if (d < 6.5 && Math.abs(st.y - gameCtx.playerPos.y) < 3.5) {
+                    gameCtx.restoreShieldSilent(9 * dt);
                 }
-                if (st.attachments.has('repair_node') && st.hp > 0 && st.hp < st.maxHp) {
+            }
+            for (let ri = 0; ri < this._repairStructs.length; ri++) {
+                const st = this._repairStructs[ri];
+                if (st.hp > 0 && st.hp < st.maxHp) {
                     st.hp = Math.min(st.maxHp, st.hp + 28 * dt);
                 }
             }
@@ -1447,6 +1875,8 @@
                 this.unlockedWallAttachments = new Set(data.unlockedWallAttachments);
             }
             if (Array.isArray(data.structures)) {
+                this._deferChunkFlush = true;
+                this._deferNavRefresh = true;
                 for (const s of data.structures) {
                     const bp = XB.BUILD_BLUEPRINTS.find(b => b.id === s.type);
                     if (!bp) continue;
@@ -1464,19 +1894,25 @@
                         }
                     }
                 }
+                this._deferChunkFlush = false;
+                this._deferNavRefresh = false;
+                this._flushDirtyStructureChunks();
             }
             if (Array.isArray(data.turrets)) {
+                this._deferChunkFlush = true;
                 for (const t of data.turrets) {
                     if (!t || !t.kind) continue;
                     const tObj = this.spawnTurret(t.kind, t.x, t.y, t.z, Infinity, gameCtx, null, true);
                     if (tObj && Number.isFinite(t.hp) && t.hp > 0) {
                         tObj.hp = Math.min(tObj.maxHp, t.hp);
-                        if (tObj.hpFill && tObj.maxHp > 0) {
+                        if (!this._useInstancedTurrets && tObj.hpFill && tObj.maxHp > 0) {
                             tObj.hpFill.scale.set(Math.max(0.02, tObj.hp / tObj.maxHp), 1, 1);
                         }
                     }
                 }
+                this._deferChunkFlush = false;
             }
+            if (this._useInstancedTurrets) this._syncTurretInstances();
             this.map.refreshNavWithDynamics();
         }
     }

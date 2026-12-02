@@ -51,6 +51,10 @@
             this._boxGrid = Array.from({ length: 24 * 24 }, () => []);
             this._boxGridBuilt = false;
             this._boxGridStamp = 0;
+            this._dynBoxGrid = Array.from({ length: 24 * 24 }, () => []);
+            this._dynGridStamp = 0;
+            this._dynGridSyncedRef = null;
+            this._dynGridSyncedLen = -1;
         }
 
         build() {
@@ -327,18 +331,22 @@
                 const portalMat = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.42, side: THREE.DoubleSide });
                 const portal = new THREE.Mesh(new THREE.PlaneGeometry(9.0, 7.8), portalMat);
                 portal.position.set(0, 3.9, -0.5);
+                portal.userData.noBatch = true;
                 doorGroup.add(portal);
 
                 const panelMat = new THREE.MeshStandardMaterial({ color: 0x263830, metalness: 0.72, roughness: 0.34 });
                 const leftLeaf = new THREE.Mesh(new THREE.BoxGeometry(4.5, 7.8, 0.7), panelMat);
                 leftLeaf.position.set(-2.25, 3.9, 0.35);
+                leftLeaf.userData.noBatch = true;
                 const rightLeaf = leftLeaf.clone();
                 rightLeaf.position.set(2.25, 3.9, 0.35);
+                rightLeaf.userData.noBatch = true;
                 doorGroup.add(leftLeaf, rightLeaf);
 
                 const beaconMat = new THREE.MeshBasicMaterial({ color: 0x334155 });
                 const beacon = new THREE.Mesh(new THREE.BoxGeometry(7.0, 0.55, 0.55), beaconMat);
                 beacon.position.set(0, 9.4, 1.6);
+                beacon.userData.noBatch = true;
                 doorGroup.add(beacon);
 
                 this.scene.add(doorGroup);
@@ -733,6 +741,7 @@
             this._buildLightingAndSky();
             this._buildNavGrid();
             this._buildStaticSpatialGrid();
+            this._bakeStaticMapBatches();
         }
 
         /**
@@ -1193,6 +1202,7 @@
                 new THREE.SphereGeometry(320, 32, 24),
                 new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false })
             );
+            skyDome.userData.noBatch = true;
             this.scene.add(skyDome);
 
             const starCount = 950;
@@ -1215,6 +1225,7 @@
                 new THREE.MeshBasicMaterial({ map: planetTex, fog: false })
             );
             planet.position.set(-96, 78, -172);
+            planet.userData.noBatch = true;
             this.scene.add(planet);
 
             const planetRing = new THREE.Mesh(
@@ -1223,6 +1234,7 @@
             );
             planetRing.position.copy(planet.position);
             planetRing.rotation.set(Math.PI / 2.35, 0.32, 0.18);
+            planetRing.userData.noBatch = true;
             this.scene.add(planetRing);
 
             const planetOuterRing = new THREE.Mesh(
@@ -1231,7 +1243,101 @@
             );
             planetOuterRing.position.copy(planet.position);
             planetOuterRing.rotation.copy(planetRing.rotation);
+            planetOuterRing.userData.noBatch = true;
             this.scene.add(planetOuterRing);
+        }
+
+        _bakeStaticMapBatches() {
+            if (!XB.mergeStaticGeometries || !this.scene || typeof this.scene.updateMatrixWorld !== 'function') return;
+            this.scene.updateMatrixWorld(true);
+
+            const skipSet = new Set(this.decorSpinners);
+            for (const wb of this.waveButtons) skipSet.add(wb.group);
+            for (const wm of this.waveButtonMeshes) skipSet.add(wm);
+            for (const b of this.barrels) skipSet.add(b.group);
+
+            const matIds = new Map();
+            let nextMatId = 1;
+            const buckets = new Map();
+
+            const collect = (obj) => {
+                if (!obj || skipSet.has(obj)) return;
+                if (obj.isMesh && obj.geometry && obj.material && !obj.userData.noBatch && !obj.userData.barrel && !obj.userData.isWaveButton) {
+                    const g = obj.geometry;
+                    if (!g.attributes || !g.attributes.position) return;
+                    let mid = matIds.get(obj.material);
+                    if (!mid) { mid = nextMatId++; matIds.set(obj.material, mid); }
+                    const hasUv = (g.attributes.uv && g.attributes.uv.array) ? 1 : 0;
+                    const isCover = obj.userData.isCover ? 1 : 0;
+                    const key = `${mid}|${hasUv}|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}|${isCover}`;
+                    let b = buckets.get(key);
+                    if (!b) {
+                        b = { material: obj.material, castShadow: Boolean(obj.castShadow), receiveShadow: Boolean(obj.receiveShadow), isCover: Boolean(isCover), meshes: [] };
+                        buckets.set(key, b);
+                    }
+                    b.meshes.push(obj);
+                    return;
+                }
+                if (obj.children && obj.children.length > 0) {
+                    for (let i = 0; i < obj.children.length; i++) collect(obj.children[i]);
+                }
+            };
+            collect(this.scene);
+
+            const mergedCoverSet = new Set();
+            const newCovers = [];
+            buckets.forEach(bucket => {
+                if (bucket.meshes.length < 2) return;
+                const entries = bucket.meshes.map(m => ({ geometry: m.geometry, matrix: m.matrixWorld }));
+                const mergedGeo = XB.mergeStaticGeometries(entries);
+                if (!mergedGeo) return;
+                const batchMesh = new THREE.Mesh(mergedGeo, bucket.material);
+                batchMesh.castShadow = bucket.castShadow;
+                batchMesh.receiveShadow = bucket.receiveShadow;
+                if (bucket.isCover) {
+                    batchMesh.userData.isCover = true;
+                    newCovers.push(batchMesh);
+                }
+                this.scene.add(batchMesh);
+                for (let i = 0; i < bucket.meshes.length; i++) {
+                    const m = bucket.meshes[i];
+                    if (m.parent) m.parent.remove(m);
+                    if (bucket.isCover) mergedCoverSet.add(m);
+                }
+            });
+
+            if (mergedCoverSet.size > 0) {
+                this.coverMeshes = this.coverMeshes.filter(m => !mergedCoverSet.has(m)).concat(newCovers);
+            }
+        }
+
+        _ensureDynamicSpatialGrid() {
+            if (this._dynGridSyncedRef === this.dynamicBoxes && this._dynGridSyncedLen === this.dynamicBoxes.length) {
+                return;
+            }
+            const dim = this._segGridDim;
+            const cell = this._segGridCell;
+            const half = this._segGridHalf;
+            for (let k = 0; k < this._dynBoxGrid.length; k++) this._dynBoxGrid[k].length = 0;
+            for (let i = 0; i < this.dynamicBoxes.length; i++) {
+                const b = this.dynamicBoxes[i];
+                const x0 = Math.max(0, Math.min(dim - 1, Math.floor((b.minX - 0.5 + half) / cell)));
+                const x1 = Math.max(0, Math.min(dim - 1, Math.floor((b.maxX + 0.5 + half) / cell)));
+                const z0 = Math.max(0, Math.min(dim - 1, Math.floor((b.minZ - 0.5 + half) / cell)));
+                const z1 = Math.max(0, Math.min(dim - 1, Math.floor((b.maxZ + 0.5 + half) / cell)));
+                for (let gz = z0; gz <= z1; gz++) {
+                    const row = gz * dim;
+                    for (let gx = x0; gx <= x1; gx++) {
+                        this._dynBoxGrid[row + gx].push(b);
+                    }
+                }
+            }
+            this._dynGridSyncedRef = this.dynamicBoxes;
+            this._dynGridSyncedLen = this.dynamicBoxes.length;
+        }
+
+        invalidateDynamicGrid() {
+            this._dynGridSyncedLen = -1;
         }
 
         _buildStaticSpatialGrid() {
@@ -1547,9 +1653,29 @@
                 }
             }
 
-            for (let i = 0; i < this.dynamicBoxes.length; i++) {
-                if (tryCandidateBox(this.dynamicBoxes[i])) {
-                    return { hit: true, t: bestT, box: bestBox, point: null };
+            if (this.dynamicBoxes.length > 0) {
+                this._ensureDynamicSpatialGrid();
+                const dim = this._segGridDim;
+                const cell = this._segGridCell;
+                const half = this._segGridHalf;
+                const stamp = ++this._dynGridStamp;
+                const x0 = Math.max(0, Math.min(dim - 1, Math.floor((sMinX + half) / cell)));
+                const x1 = Math.max(0, Math.min(dim - 1, Math.floor((sMaxX + half) / cell)));
+                const z0 = Math.max(0, Math.min(dim - 1, Math.floor((sMinZ + half) / cell)));
+                const z1 = Math.max(0, Math.min(dim - 1, Math.floor((sMaxZ + half) / cell)));
+                for (let gz = z0; gz <= z1; gz++) {
+                    const row = gz * dim;
+                    for (let gx = x0; gx <= x1; gx++) {
+                        const bucket = this._dynBoxGrid[row + gx];
+                        for (let bi = 0; bi < bucket.length; bi++) {
+                            const b = bucket[bi];
+                            if (b._dynSegStamp === stamp) continue;
+                            b._dynSegStamp = stamp;
+                            if (tryCandidateBox(b)) {
+                                return { hit: true, t: bestT, box: bestBox, point: null };
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1627,7 +1753,15 @@
             } else if (checkBoxes(this.boxes)) {
                 return true;
             }
-            if (this.dynamicBoxes.length > 0 && checkBoxes(this.dynamicBoxes)) return true;
+            if (this.dynamicBoxes.length > 0) {
+                this._ensureDynamicSpatialGrid();
+                const dim = this._segGridDim;
+                const cell = this._segGridCell;
+                const half = this._segGridHalf;
+                const gx = Math.max(0, Math.min(dim - 1, Math.floor((p.x + half) / cell)));
+                const gz = Math.max(0, Math.min(dim - 1, Math.floor((p.z + half) / cell)));
+                if (checkBoxes(this._dynBoxGrid[gz * dim + gx])) return true;
+            }
 
             const checkRamps = (list) => {
                 for (let i = 0; i < list.length; i++) {
@@ -1685,7 +1819,15 @@
             } else {
                 checkBoxes(this.boxes);
             }
-            if (this.dynamicBoxes.length > 0) checkBoxes(this.dynamicBoxes);
+            if (this.dynamicBoxes.length > 0) {
+                this._ensureDynamicSpatialGrid();
+                const dim = this._segGridDim;
+                const cell = this._segGridCell;
+                const half = this._segGridHalf;
+                const gx = Math.max(0, Math.min(dim - 1, Math.floor((x + half) / cell)));
+                const gz = Math.max(0, Math.min(dim - 1, Math.floor((z + half) / cell)));
+                checkBoxes(this._dynBoxGrid[gz * dim + gx]);
+            }
             return floorY;
         }
 
@@ -1693,10 +1835,13 @@
             this.dynamicBoxes = [];
             this.dynamicRamps = [];
             this.dynamicCoverMeshes = [];
+            this._dynGridSyncedLen = -1;
             this._buildNavGrid();
         }
 
         refreshNavWithDynamics() {
+            this._dynGridSyncedLen = -1;
+            this._ensureDynamicSpatialGrid();
             this._buildNavGrid();
             const pad = 0.65;
             for (const b of this.dynamicBoxes) {
