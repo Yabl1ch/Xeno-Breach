@@ -36,15 +36,26 @@
             const hasRealThreeBuffers = Boolean(typeof THREE !== 'undefined' && typeof THREE.InstancedMesh === 'function' && typeof THREE.BufferAttribute === 'function' && XB.mergeStaticGeometries);
             this._useInstancedTurrets = hasRealThreeBuffers;
             this._useStructChunks = hasRealThreeBuffers;
-            this._chunkDim = 4;
-            this._chunkCell = 48.0;
+            this._chunkDim = 8;
+            this._chunkCell = 24.0;
             this._chunkHalf = 96.0;
-            this._chunkStructs = Array.from({ length: 16 }, () => []);
-            this._chunkMeshes = Array.from({ length: 16 }, () => []);
+            this._chunkStructs = Array.from({ length: 64 }, () => []);
+            this._chunkMeshes = Array.from({ length: 64 }, () => []);
             this._dirtyChunks = new Set();
             this._deferChunkFlush = false;
             this._deferNavRefresh = false;
             this._fxTick = 0;
+
+            this._tGridDim = 24;
+            this._tGridCell = 8.0;
+            this._tGridHalf = 96.0;
+            this._turretGrid = Array.from({ length: 24 * 24 }, () => []);
+            this._turretGridDirty = true;
+            this._turretGridLen = -1;
+            this._basesDirty = true;
+            this._colorsDirty = true;
+            this._turretScanCursor = 0;
+            this._silentHitOpts = { silentFx: true };
 
             if (this._useInstancedTurrets) {
                 this._initTurretBatcher(1024);
@@ -100,9 +111,13 @@
             this._dirtyChunks.clear();
 
             for (const t of this.turrets) {
+                t._destroyed = true;
                 if (t.group && t.group.parent) this.scene.remove(t.group);
             }
             this.turrets = [];
+            this._basesDirty = true;
+            this._colorsDirty = true;
+            this._turretGridDirty = true;
             if (this._useInstancedTurrets) this._syncTurretInstances();
             this.hoveredStructure = null;
             this.previewGroup.visible = false;
@@ -247,13 +262,13 @@
             const probeY = playerPos.y + Math.max(0.2, this._forward.y * 4.0 + 0.6);
             let sy = this.map.getFloorHeightAt(sx, sz, probeY + 0.6);
             if (!bp.isTurret && (this._forward.y > 0.18 || bp.isFloorOrRoof)) {
-                for (const st of this.structures) {
+                this.forEachStructureAround(sx, sz, 4.0, st => {
                     if (st.type !== 'ramp' && st.type !== 'stairs_steep' && Math.hypot(st.x - sx, st.z - sz) < 3.6) {
                         if (this._forward.y > 0.18 || bp.defaultElevate) {
                             sy = Math.max(sy, st.y + st.height);
                         }
                     }
-                }
+                });
             }
             if (bp.defaultElevate && sy < playerPos.y + bp.defaultElevate - 0.5) {
                 sy = playerPos.y + bp.defaultElevate;
@@ -264,22 +279,25 @@
         }
 
         _findHoveredStructure(playerPos, playerEyeH) {
-            const origin = new THREE.Vector3(playerPos.x, playerPos.y + playerEyeH, playerPos.z);
+            const ox = playerPos.x, oy = playerPos.y + playerEyeH, oz = playerPos.z;
             this.camera.getWorldDirection(this._forward);
+            const fx = this._forward.x, fy = this._forward.y, fz = this._forward.z;
             let best = null;
             let bestDist = 11.5;
 
-            for (const st of this.structures) {
-                const center = new THREE.Vector3(st.x, st.y + 1.5, st.z);
-                const toC = center.sub(origin);
-                const d = toC.length();
-                if (d > bestDist || d < 0.8) continue;
-                const dot = toC.normalize().dot(this._forward);
+            this.forEachStructureAround(ox, oz, 12.0, st => {
+                const dx = st.x - ox;
+                const dy = (st.y + 1.5) - oy;
+                const dz = st.z - oz;
+                const dSq = dx * dx + dy * dy + dz * dz;
+                if (dSq > bestDist * bestDist || dSq < 0.64) return;
+                const d = Math.sqrt(dSq);
+                const dot = (dx * fx + dy * fy + dz * fz) / d;
                 if (dot > 0.84) {
                     bestDist = d;
                     best = st;
                 }
-            }
+            });
             return best;
         }
 
@@ -442,12 +460,63 @@
             this._dirtyChunks.clear();
         }
 
+        forEachStructureAround(x, z, radius, fn) {
+            const dim = this._chunkDim, cell = this._chunkCell, half = this._chunkHalf;
+            const x0 = Math.max(0, Math.min(dim - 1, Math.floor((x - radius + half) / cell)));
+            const x1 = Math.max(0, Math.min(dim - 1, Math.floor((x + radius + half) / cell)));
+            const z0 = Math.max(0, Math.min(dim - 1, Math.floor((z - radius + half) / cell)));
+            const z1 = Math.max(0, Math.min(dim - 1, Math.floor((z + radius + half) / cell)));
+            for (let cz = z0; cz <= z1; cz++) {
+                const row = cz * dim;
+                for (let cx = x0; cx <= x1; cx++) {
+                    const list = this._chunkStructs[row + cx];
+                    for (let i = 0; i < list.length; i++) {
+                        fn(list[i]);
+                    }
+                }
+            }
+        }
+
+        _ensureTurretGrid() {
+            if (!this._turretGridDirty && this._turretGridLen === this.turrets.length) return;
+            const dim = this._tGridDim, cell = this._tGridCell, half = this._tGridHalf;
+            for (let k = 0; k < this._turretGrid.length; k++) this._turretGrid[k].length = 0;
+            for (let i = 0; i < this.turrets.length; i++) {
+                const t = this.turrets[i];
+                if (t.hp <= 0 || t._destroyed) continue;
+                const gx = Math.max(0, Math.min(dim - 1, Math.floor((t.x + half) / cell)));
+                const gz = Math.max(0, Math.min(dim - 1, Math.floor((t.z + half) / cell)));
+                this._turretGrid[gz * dim + gx].push(t);
+            }
+            this._turretGridDirty = false;
+            this._turretGridLen = this.turrets.length;
+        }
+
+        forEachTurretInRadius(x, z, radius, fn) {
+            if (this.turrets.length === 0) return;
+            this._ensureTurretGrid();
+            const dim = this._tGridDim, cell = this._tGridCell, half = this._tGridHalf;
+            const x0 = Math.max(0, Math.min(dim - 1, Math.floor((x - radius + half) / cell)));
+            const x1 = Math.max(0, Math.min(dim - 1, Math.floor((x + radius + half) / cell)));
+            const z0 = Math.max(0, Math.min(dim - 1, Math.floor((z - radius + half) / cell)));
+            const z1 = Math.max(0, Math.min(dim - 1, Math.floor((z + radius + half) / cell)));
+            for (let gz = z0; gz <= z1; gz++) {
+                const row = gz * dim;
+                for (let gx = x0; gx <= x1; gx++) {
+                    const bucket = this._turretGrid[row + gx];
+                    for (let i = 0; i < bucket.length; i++) {
+                        fn(bucket[i]);
+                    }
+                }
+            }
+        }
+
         _registerBuiltStructure(structObj) {
             this.structures.push(structObj);
+            const cIdx = this._structChunkIndex(structObj.x, structObj.z);
+            structObj._chunkIdx = cIdx;
+            this._chunkStructs[cIdx].push(structObj);
             if (this._useStructChunks) {
-                const cIdx = this._structChunkIndex(structObj.x, structObj.z);
-                structObj._chunkIdx = cIdx;
-                this._chunkStructs[cIdx].push(structObj);
                 this._dirtyChunks.add(cIdx);
                 if (!this._deferChunkFlush) this._flushDirtyStructureChunks();
             } else {
@@ -1045,6 +1114,10 @@
                     combatCtx.spawnShockwave(this._vTmpTurret, 4.5, turret.color, 0.3);
                 }
                 this.sound.playExplosion();
+                turret._destroyed = true;
+                this._basesDirty = true;
+                this._colorsDirty = true;
+                this._turretGridDirty = true;
                 if (turret.box) {
                     this.map.dynamicBoxes = this.map.dynamicBoxes.filter(b => b !== turret.box);
                 }
@@ -1075,6 +1148,10 @@
                 ? struct.mountedTurrets
                 : (struct.mountedTurret ? [struct.mountedTurret] : []);
             for (const mt of allMounted) {
+                mt._destroyed = true;
+                this._basesDirty = true;
+                this._colorsDirty = true;
+                this._turretGridDirty = true;
                 if (mt.box) {
                     this.map.dynamicBoxes = this.map.dynamicBoxes.filter(b => b !== mt.box);
                 }
@@ -1090,10 +1167,12 @@
             if (struct.rampRef) {
                 this.map.dynamicRamps = this.map.dynamicRamps.filter(r => r !== struct.rampRef);
             }
-            if (this._useStructChunks && struct._chunkIdx !== undefined) {
+            if (struct._chunkIdx !== undefined) {
                 const cList = this._chunkStructs[struct._chunkIdx];
                 const ci = cList ? cList.indexOf(struct) : -1;
                 if (ci !== -1) cList.splice(ci, 1);
+            }
+            if (this._useStructChunks && struct._chunkIdx !== undefined) {
                 this._dirtyChunks.add(struct._chunkIdx);
                 if (!this._deferChunkFlush) this._flushDirtyStructureChunks();
             } else {
@@ -1244,6 +1323,8 @@
             this._tbZ = new THREE.Vector3(0, 0, 1);
             this._tbV = new THREE.Vector3();
             this._tbC = new THREE.Color();
+            this._basesDirty = true;
+            this._colorsDirty = true;
             void m4;
         }
 
@@ -1253,125 +1334,156 @@
                 this._initTurretBatcher(Math.max(this._turretBatchCap * 2, this.turrets.length + 256));
             }
             const B = this._tBatches;
-            const m = this._tbM, p = this._tbP, sVec = this._tbS, q = this._tbQ, q2 = this._tbQ2, qId = this._tbQId, e = this._tbE, c = this._tbC;
+            const basesDirty = this._basesDirty;
+            const colorsDirty = this._colorsDirty;
+            const c = this._tbC;
+
+            const writeCol = (im, idx, hex) => {
+                if (!im.instanceColor) return;
+                c.setHex(hex);
+                const ca = im.instanceColor.array;
+                const o = idx * 3;
+                ca[o] = c.r; ca[o + 1] = c.g; ca[o + 2] = c.b;
+            };
+            const writeMat = (im, idx, ux, uy, uz, vx, vy, vz, wx, wy, wz, sx, sy, sz, tx, ty, tz) => {
+                const a = im.instanceMatrix.array;
+                const o = idx * 16;
+                a[o]      = ux * sx; a[o + 1]  = uy * sx; a[o + 2]  = uz * sx; a[o + 3]  = 0;
+                a[o + 4]  = vx * sy; a[o + 5]  = vy * sy; a[o + 6]  = vz * sy; a[o + 7]  = 0;
+                a[o + 8]  = wx * sz; a[o + 9]  = wy * sz; a[o + 10] = wz * sz; a[o + 11] = 0;
+                a[o + 12] = tx;      a[o + 13] = ty;      a[o + 14] = tz;      a[o + 15] = 1;
+            };
 
             let nBaseHeavy = 0, nBaseMini = 0, nCollar = 0, nHalo = 0;
             let nHead = 0, nHeadGat = 0, nPoly = 0, nHp = 0;
 
             for (let i = 0; i < this.turrets.length; i++) {
                 const t = this.turrets[i];
-                if (t.hp <= 0) continue;
+                if (t.hp <= 0 || t._destroyed) continue;
                 const sc = t.isMini ? 0.94 : 1.0;
+
+                if (basesDirty) {
+                    if (t.isMini) {
+                        writeMat(B.baseSteelMini, nBaseMini, 1, 0, 0, 0, 1, 0, 0, 0, 1, sc, sc, sc, t.x, t.y, t.z);
+                        writeMat(B.baseBodyMini, nBaseMini, 1, 0, 0, 0, 1, 0, 0, 0, 1, sc, sc, sc, t.x, t.y, t.z);
+                        writeCol(B.baseBodyMini, nBaseMini, t._bodyHex);
+                        nBaseMini++;
+                    } else {
+                        writeMat(B.baseSteelHeavy, nBaseHeavy, 1, 0, 0, 0, 1, 0, 0, 0, 1, sc, sc, sc, t.x, t.y, t.z);
+                        writeMat(B.baseBodyHeavy, nBaseHeavy, 1, 0, 0, 0, 1, 0, 0, 0, 1, sc, sc, sc, t.x, t.y, t.z);
+                        writeCol(B.baseBodyHeavy, nBaseHeavy, t._bodyHex);
+                        nBaseHeavy++;
+                    }
+                    writeMat(B.collar, nCollar, 1, 0, 0, 0, 1, 0, 0, 0, 1, sc, sc, sc, t.x, t.y, t.z);
+                    writeCol(B.collar, nCollar, t.color);
+                    nCollar++;
+                    if (!t.isGatling) {
+                        writeMat(B.halo, nHalo, 1, 0, 0, 0, 1, 0, 0, 0, 1, sc, sc, sc, t.x, t.y, t.z);
+                        writeCol(B.halo, nHalo, t.color);
+                        nHalo++;
+                    }
+                }
+
                 const yaw = t._yaw || 0;
                 const pitch = t._pitch || 0;
+                const sy = Math.sin(yaw), cy = Math.cos(yaw);
+                const sp = Math.sin(pitch), cp = Math.cos(pitch);
+                const ux = cy, uy = 0, uz = -sy;
+                const vx = sy * sp, vy = cp, vz = cy * sp;
+                const wx = sy * cp, wy = -sp, wz = cy * cp;
+                const hx = t.x, hy = t.y + 1.24 * sc, hz = t.z;
 
-                p.set(t.x, t.y, t.z);
-                sVec.set(sc, sc, sc);
-                m.compose(p, qId, sVec);
-
-                if (t.isMini) {
-                    B.baseSteelMini.setMatrixAt(nBaseMini, m);
-                    c.setHex(t._bodyHex);
-                    B.baseBodyMini.setMatrixAt(nBaseMini, m);
-                    B.baseBodyMini.setColorAt(nBaseMini, c);
-                    nBaseMini++;
-                } else {
-                    B.baseSteelHeavy.setMatrixAt(nBaseHeavy, m);
-                    c.setHex(t._bodyHex);
-                    B.baseBodyHeavy.setMatrixAt(nBaseHeavy, m);
-                    B.baseBodyHeavy.setColorAt(nBaseHeavy, c);
-                    nBaseHeavy++;
+                writeMat(B.headBody, nHead, ux, uy, uz, vx, vy, vz, wx, wy, wz, sc * (t.isGatling ? 1.25 : 1.0), sc, sc, hx, hy, hz);
+                writeMat(B.headOptic, nHead, ux, uy, uz, vx, vy, vz, wx, wy, wz, sc, sc, sc, hx, hy, hz);
+                if (colorsDirty) {
+                    writeCol(B.headBody, nHead, t._bodyHex);
+                    writeCol(B.headOptic, nHead, t.color);
                 }
-
-                c.setHex(t.color);
-                B.collar.setMatrixAt(nCollar, m);
-                B.collar.setColorAt(nCollar, c);
-                nCollar++;
-
-                if (!t.isGatling) {
-                    B.halo.setMatrixAt(nHalo, m);
-                    B.halo.setColorAt(nHalo, c);
-                    nHalo++;
-                }
-
-                p.set(t.x, t.y + 1.24 * sc, t.z);
-                q.setFromEuler(e.set(pitch, yaw, 0, 'YXZ'));
-
-                sVec.set(sc * (t.isGatling ? 1.25 : 1.0), sc, sc);
-                m.compose(p, q, sVec);
-                c.setHex(t._bodyHex);
-                B.headBody.setMatrixAt(nHead, m);
-                B.headBody.setColorAt(nHead, c);
-
-                sVec.set(sc, sc, sc);
-                m.compose(p, q, sVec);
-                c.setHex(t.color);
-                B.headOptic.setMatrixAt(nHead, m);
-                B.headOptic.setColorAt(nHead, c);
                 nHead++;
 
-                // Barrel local Z offset inside headPivot transformed to world
-                const barZ = (t.isGatling ? 0.85 : 0.56) - (t.recoilOffset || 0);
-                this._tbV.set(0, 0, barZ).applyQuaternion(q).multiplyScalar(sc).add(p);
+                const barZ = ((t.isGatling ? 0.85 : 0.56) - (t.recoilOffset || 0)) * sc;
+                const bx = hx + wx * barZ, by = hy + wy * barZ, bz = hz + wz * barZ;
 
                 if (t.isGatling) {
-                    B.headShield.setMatrixAt(nHeadGat, m);
-                    B.headDrum.setMatrixAt(nHeadGat, m);
+                    writeMat(B.headShield, nHeadGat, ux, uy, uz, vx, vy, vz, wx, wy, wz, sc, sc, sc, hx, hy, hz);
+                    writeMat(B.headDrum, nHeadGat, ux, uy, uz, vx, vy, vz, wx, wy, wz, sc, sc, sc, hx, hy, hz);
 
-                    q2.setFromAxisAngle(this._tbZ, t._spinAngle || 0);
-                    q.multiply(q2);
-                    m.compose(this._tbV, q, sVec);
-                    B.gatBarrel.setMatrixAt(nHeadGat, m);
-                    B.gatRing.setMatrixAt(nHeadGat, m);
-                    B.gatRing.setColorAt(nHeadGat, c);
+                    const spin = t._spinAngle || 0;
+                    const cs = Math.cos(spin), ss = Math.sin(spin);
+                    const rux = ux * cs + vx * ss, ruy = uy * cs + vy * ss, ruz = uz * cs + vz * ss;
+                    const rvx = -ux * ss + vx * cs, rvy = -uy * ss + vy * cs, rvz = -uz * ss + vz * cs;
+                    writeMat(B.gatBarrel, nHeadGat, rux, ruy, ruz, rvx, rvy, rvz, wx, wy, wz, sc, sc, sc, bx, by, bz);
+                    writeMat(B.gatRing, nHeadGat, rux, ruy, ruz, rvx, rvy, rvz, wx, wy, wz, sc, sc, sc, bx, by, bz);
+                    if (colorsDirty) writeCol(B.gatRing, nHeadGat, t.color);
                     nHeadGat++;
                 } else {
-                    m.compose(this._tbV, q, sVec);
-                    B.polyBarrel.setMatrixAt(nPoly, m);
-                    B.polyGlow.setMatrixAt(nPoly, m);
-                    B.polyGlow.setColorAt(nPoly, c);
+                    writeMat(B.polyBarrel, nPoly, ux, uy, uz, vx, vy, vz, wx, wy, wz, sc, sc, sc, bx, by, bz);
+                    writeMat(B.polyGlow, nPoly, ux, uy, uz, vx, vy, vz, wx, wy, wz, sc, sc, sc, bx, by, bz);
+                    if (colorsDirty) writeCol(B.polyGlow, nPoly, t.color);
                     nPoly++;
                 }
 
                 if (t.hp < t.maxHp && t.maxHp > 0) {
                     const ratio = Math.max(0.02, t.hp / t.maxHp);
-                    p.set(t.x, t.y + 2.05 * sc, t.z);
-                    sVec.set(sc, sc, sc);
-                    m.compose(p, qId, sVec);
-                    B.hpBg.setMatrixAt(nHp, m);
-
-                    sVec.set(sc * ratio, sc, sc);
-                    m.compose(p, qId, sVec);
-                    c.setHex(ratio < 0.4 ? 0xf43f5e : t.color);
-                    B.hpFill.setMatrixAt(nHp, m);
-                    B.hpFill.setColorAt(nHp, c);
+                    const hpy = t.y + 2.05 * sc;
+                    writeMat(B.hpBg, nHp, 1, 0, 0, 0, 1, 0, 0, 0, 1, sc, sc, sc, t.x, hpy, t.z);
+                    writeMat(B.hpFill, nHp, 1, 0, 0, 0, 1, 0, 0, 0, 1, sc * ratio, sc, sc, t.x, hpy, t.z);
+                    writeCol(B.hpFill, nHp, ratio < 0.4 ? 0xf43f5e : t.color);
                     nHp++;
                 }
             }
 
-            const finishLayer = (im, cnt, hasCol) => {
-                im.count = cnt;
-                if (cnt > 0) {
-                    im.instanceMatrix.needsUpdate = true;
-                    if (hasCol && im.instanceColor) im.instanceColor.needsUpdate = true;
+            if (basesDirty) {
+                B.baseSteelHeavy.count = nBaseHeavy;
+                B.baseBodyHeavy.count = nBaseHeavy;
+                B.baseSteelMini.count = nBaseMini;
+                B.baseBodyMini.count = nBaseMini;
+                B.collar.count = nCollar;
+                B.halo.count = nHalo;
+                if (nBaseHeavy > 0) { B.baseSteelHeavy.instanceMatrix.needsUpdate = true; B.baseBodyHeavy.instanceMatrix.needsUpdate = true; }
+                if (nBaseMini > 0) { B.baseSteelMini.instanceMatrix.needsUpdate = true; B.baseBodyMini.instanceMatrix.needsUpdate = true; }
+                if (nCollar > 0) B.collar.instanceMatrix.needsUpdate = true;
+                if (nHalo > 0) B.halo.instanceMatrix.needsUpdate = true;
+            }
+            if (colorsDirty) {
+                if (nBaseHeavy > 0 && B.baseBodyHeavy.instanceColor) B.baseBodyHeavy.instanceColor.needsUpdate = true;
+                if (nBaseMini > 0 && B.baseBodyMini.instanceColor) B.baseBodyMini.instanceColor.needsUpdate = true;
+                if (nCollar > 0 && B.collar.instanceColor) B.collar.instanceColor.needsUpdate = true;
+                if (nHalo > 0 && B.halo.instanceColor) B.halo.instanceColor.needsUpdate = true;
+                if (nHead > 0) {
+                    if (B.headBody.instanceColor) B.headBody.instanceColor.needsUpdate = true;
+                    if (B.headOptic.instanceColor) B.headOptic.instanceColor.needsUpdate = true;
                 }
-            };
-            finishLayer(B.baseSteelHeavy, nBaseHeavy, false);
-            finishLayer(B.baseBodyHeavy, nBaseHeavy, true);
-            finishLayer(B.baseSteelMini, nBaseMini, false);
-            finishLayer(B.baseBodyMini, nBaseMini, true);
-            finishLayer(B.collar, nCollar, true);
-            finishLayer(B.halo, nHalo, true);
-            finishLayer(B.headBody, nHead, true);
-            finishLayer(B.headShield, nHeadGat, false);
-            finishLayer(B.headDrum, nHeadGat, false);
-            finishLayer(B.headOptic, nHead, true);
-            finishLayer(B.gatBarrel, nHeadGat, false);
-            finishLayer(B.gatRing, nHeadGat, true);
-            finishLayer(B.polyBarrel, nPoly, false);
-            finishLayer(B.polyGlow, nPoly, true);
-            finishLayer(B.hpBg, nHp, false);
-            finishLayer(B.hpFill, nHp, true);
+                if (nHeadGat > 0 && B.gatRing.instanceColor) B.gatRing.instanceColor.needsUpdate = true;
+                if (nPoly > 0 && B.polyGlow.instanceColor) B.polyGlow.instanceColor.needsUpdate = true;
+            }
+
+            B.headBody.count = nHead;
+            B.headShield.count = nHeadGat;
+            B.headDrum.count = nHeadGat;
+            B.headOptic.count = nHead;
+            B.gatBarrel.count = nHeadGat;
+            B.gatRing.count = nHeadGat;
+            B.polyBarrel.count = nPoly;
+            B.polyGlow.count = nPoly;
+            B.hpBg.count = nHp;
+            B.hpFill.count = nHp;
+
+            if (nHead > 0) { B.headBody.instanceMatrix.needsUpdate = true; B.headOptic.instanceMatrix.needsUpdate = true; }
+            if (nHeadGat > 0) {
+                B.headShield.instanceMatrix.needsUpdate = true;
+                B.headDrum.instanceMatrix.needsUpdate = true;
+                B.gatBarrel.instanceMatrix.needsUpdate = true;
+                B.gatRing.instanceMatrix.needsUpdate = true;
+            }
+            if (nPoly > 0) { B.polyBarrel.instanceMatrix.needsUpdate = true; B.polyGlow.instanceMatrix.needsUpdate = true; }
+            if (nHp > 0) {
+                B.hpBg.instanceMatrix.needsUpdate = true;
+                B.hpFill.instanceMatrix.needsUpdate = true;
+                if (B.hpFill.instanceColor) B.hpFill.instanceColor.needsUpdate = true;
+            }
+            this._basesDirty = false;
+            this._colorsDirty = false;
         }
 
         spawnTurret(kind, x, y, z, duration, gameCtx, customStats = null, isPermanent = false) {
@@ -1573,9 +1685,13 @@
                 const tempIdx = this.turrets.findIndex(t => !t.permanent);
                 if (tempIdx === -1) break;
                 const old = this.turrets.splice(tempIdx, 1)[0];
+                old._destroyed = true;
                 if (old.group && old.group.parent) this.scene.remove(old.group);
             }
             this.turrets.push(tObj);
+            this._basesDirty = true;
+            this._colorsDirty = true;
+            this._turretGridDirty = true;
             if (this._useInstancedTurrets && !this._deferChunkFlush) this._syncTurretInstances();
             return tObj;
         }
@@ -1590,10 +1706,13 @@
             const headOrigin = this._vHeadOrigin;
             const aCenter = this._vTargetCenter;
             const turretCount = this.turrets.length;
-            const scanCdBase = turretCount > 48 ? 0.38 : 0.24;
+            const scanCdBase = turretCount > 250 ? 0.85 : (turretCount > 48 ? 0.40 : 0.24);
             let tracerBudget = turretCount > 16 ? 12 : 64;
             let soundBudget = turretCount > 12 ? 2 : 16;
+            let scanBudget = turretCount > 150 ? 64 : 512;
+            let hitFxBudget = turretCount > 80 ? 10 : 128;
             this._fxTick = (this._fxTick + 1) % 3;
+            const useSpatialAliens = Boolean(this.enemies && typeof this.enemies.forEachAlienInRadius === 'function');
 
             for (let i = turretCount - 1; i >= 0; i--) {
                 const t = this.turrets[i];
@@ -1602,6 +1721,10 @@
                 }
                 if ((!t.permanent && t.life <= 0) || t.hp <= 0) {
                     combat._spawnParticles(aCenter.set(t.x, t.y + 1.0, t.z), t.color, 12, 8);
+                    t._destroyed = true;
+                    this._basesDirty = true;
+                    this._colorsDirty = true;
+                    this._turretGridDirty = true;
                     if (t.box) this.map.dynamicBoxes = this.map.dynamicBoxes.filter(b => b !== t.box);
                     if (t.group && t.group.parent) this.scene.remove(t.group);
                     this.turrets.splice(i, 1);
@@ -1621,24 +1744,24 @@
                     }
                     if (t.fireTimer <= 0) {
                         t.fireTimer = t.fireInterval;
-                        for (const st of this.structures) {
+                        this.forEachStructureAround(t.x, t.z, t.range + 2, st => {
                             if (st.hp > 0 && st.hp < st.maxHp && Math.hypot(st.x - t.x, st.z - t.z) <= t.range + 2) {
                                 st.hp = Math.min(st.maxHp, st.hp + 45);
                             }
-                        }
-                        for (const allyT of this.turrets) {
+                        });
+                        this.forEachTurretInRadius(t.x, t.z, t.range + 2, allyT => {
                             if (allyT !== t && allyT.hp > 0 && allyT.hp < allyT.maxHp && Math.hypot(allyT.x - t.x, allyT.z - t.z) <= t.range + 2) {
                                 allyT.hp = Math.min(allyT.maxHp, allyT.hp + 38);
                                 if (!this._useInstancedTurrets && allyT.hpFill && allyT.maxHp > 0) {
                                     allyT.hpFill.scale.set(Math.max(0.02, allyT.hp / allyT.maxHp), 1, 1);
                                 }
                             }
-                        }
+                        });
                     }
                     continue;
                 }
 
-                // Acquire nearest visible live alien (staggered closest-first pruning for multi-turret FPS)
+                // Acquire nearest visible live alien (time-sliced spatial lookup for 2,000+ turret scale)
                 t._scanTimer = (t._scanTimer || 0) - dt;
                 let target = t._cachedTarget && !t._cachedTarget.dying && t._cachedTarget.hp > 0 ? t._cachedTarget : null;
                 if (target) {
@@ -1647,20 +1770,20 @@
                     const curDSq = (cp.x - headOrigin.x) ** 2 + (cp.y + 1.35 * target.baseScale - headOrigin.y) ** 2 + (cp.z - headOrigin.z) ** 2;
                     if (curDSq > rangeSq) target = null;
                 }
-                if (!target || t._scanTimer <= 0) {
-                    t._scanTimer = scanCdBase + Math.random() * 0.16;
+                if ((!target || t._scanTimer <= 0) && scanBudget > 0) {
+                    scanBudget--;
+                    t._scanTimer = scanCdBase + Math.random() * 0.22;
                     target = null;
                     const maxRangeSq = t.range * t.range;
-                    const aliens = this.enemies.aliens;
                     let c1 = null, c2 = null, c3 = null;
                     let d1 = maxRangeSq, d2 = maxRangeSq, d3 = maxRangeSq;
-                    for (let ai = 0; ai < aliens.length; ai++) {
-                        const a = aliens[ai];
-                        if (a.dying || a.hp <= 0) continue;
+                    const hx = headOrigin.x, hy = headOrigin.y, hz = headOrigin.z;
+                    const evalCand = (a) => {
+                        if (a.dying || a.hp <= 0) return;
                         const ap = a.group.position;
-                        const dx = ap.x - headOrigin.x;
-                        const dy = ap.y + 1.35 * a.baseScale - headOrigin.y;
-                        const dz = ap.z - headOrigin.z;
+                        const dx = ap.x - hx;
+                        const dy = ap.y + 1.35 * a.baseScale - hy;
+                        const dz = ap.z - hz;
                         const dSq = dx * dx + dy * dy + dz * dz;
                         if (dSq < d1) {
                             d3 = d2; c3 = c2; d2 = d1; c2 = c1; d1 = dSq; c1 = a;
@@ -1669,30 +1792,40 @@
                         } else if (dSq < d3) {
                             d3 = dSq; c3 = a;
                         }
+                    };
+                    if (useSpatialAliens) {
+                        this.enemies.forEachAlienInRadius(hx, hz, t.range, evalCand);
+                    } else {
+                        const aliens = this.enemies.aliens;
+                        for (let ai = 0; ai < aliens.length; ai++) evalCand(aliens[ai]);
                     }
                     const checkLOS = (cand) => {
                         if (!cand) return false;
                         const ap = cand.group.position;
-                        return this.map.hasLineOfSight(headOrigin.x, headOrigin.y, headOrigin.z, ap.x, ap.y + 1.35 * cand.baseScale, ap.z);
+                        return this.map.hasLineOfSight(hx, hy, hz, ap.x, ap.y + 1.35 * cand.baseScale, ap.z);
                     };
                     if (checkLOS(c1)) target = c1;
                     else if (checkLOS(c2)) target = c2;
                     else if (checkLOS(c3)) target = c3;
-                    else if (c3) {
+                    else if (c3 && turretCount <= 120) {
                         let bestDistSq = maxRangeSq;
-                        for (let ai = 0; ai < aliens.length; ai++) {
-                            const a = aliens[ai];
-                            if (a.dying || a.hp <= 0 || a === c1 || a === c2 || a === c3) continue;
+                        const fallbackEval = (a) => {
+                            if (a.dying || a.hp <= 0 || a === c1 || a === c2 || a === c3) return;
                             const ap = a.group.position;
                             const ay = ap.y + 1.35 * a.baseScale;
-                            const dx = ap.x - headOrigin.x;
-                            const dy = ay - headOrigin.y;
-                            const dz = ap.z - headOrigin.z;
+                            const dx = ap.x - hx;
+                            const dy = ay - hy;
+                            const dz = ap.z - hz;
                             const dSq = dx * dx + dy * dy + dz * dz;
-                            if (dSq < bestDistSq && this.map.hasLineOfSight(headOrigin.x, headOrigin.y, headOrigin.z, ap.x, ay, ap.z)) {
+                            if (dSq < bestDistSq && this.map.hasLineOfSight(hx, hy, hz, ap.x, ay, ap.z)) {
                                 bestDistSq = dSq;
                                 target = a;
                             }
+                        };
+                        if (useSpatialAliens) this.enemies.forEachAlienInRadius(hx, hz, t.range, fallbackEval);
+                        else {
+                            const aliens = this.enemies.aliens;
+                            for (let ai = 0; ai < aliens.length; ai++) fallbackEval(aliens[ai]);
                         }
                     }
                     t._cachedTarget = target;
@@ -1759,7 +1892,8 @@
                             if (tracerBudget > 0) { tracerBudget--; combat._spawnTracer(muzzleWorld, aCenter, t.color, 0.085); }
                             target.shockTimer = Math.max(target.shockTimer, 1.35);
                             if (canPullTurretAggro && (!target.aggroTurret || target.aggroTurret.hp <= 0)) target.aggroTurret = t;
-                            combat.damageAlien(target, turretShotDmg, aCenter, t.color, false, 1.75, gameCtx);
+                            const hitOpts = hitFxBudget > 0 ? (hitFxBudget--, null) : this._silentHitOpts;
+                            combat.damageAlien(target, turretShotDmg, aCenter, t.color, false, 1.75, gameCtx, hitOpts);
                             if (!this._vChainPrev) this._vChainPrev = new THREE.Vector3();
                             if (!this._vChainNext) this._vChainNext = new THREE.Vector3();
                             this._vChainPrev.copy(aCenter);
@@ -1788,7 +1922,8 @@
                             if (canPullTurretAggro && (!target.aggroTurret || target.aggroTurret.hp <= 0)) {
                                 target.aggroTurret = t;
                             }
-                            combat.damageAlien(target, turretShotDmg, aCenter, t.color, false, 1.75, gameCtx);
+                            const hitOpts = hitFxBudget > 0 ? (hitFxBudget--, null) : this._silentHitOpts;
+                            combat.damageAlien(target, turretShotDmg, aCenter, t.color, false, 1.75, gameCtx, hitOpts);
                         }
                         if (soundBudget > 0 && headOrigin.distanceTo(gameCtx.playerPos) < 42) {
                             soundBudget--;

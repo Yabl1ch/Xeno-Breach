@@ -35,6 +35,49 @@
 
             this._iceGeo = this._getGeo('iceShell', () => new THREE.OctahedronGeometry(1.15, 0));
             this._jointGeo = this._getGeo('servoJoint', () => new THREE.SphereGeometry(0.115, 8, 8));
+            this._alienGridDim = 12;
+            this._alienGridCell = 16.0;
+            this._alienGridHalf = 96.0;
+            this._alienGrid = Array.from({ length: 144 }, () => []);
+            this._alienGridBuilt = false;
+        }
+
+        _rebuildAlienGrid() {
+            const dim = this._alienGridDim, cell = this._alienGridCell, half = this._alienGridHalf;
+            for (let k = 0; k < this._alienGrid.length; k++) this._alienGrid[k].length = 0;
+            for (let i = 0; i < this.aliens.length; i++) {
+                const a = this.aliens[i];
+                if (a.dying || a.hp <= 0) continue;
+                const p = a.group.position;
+                const gx = Math.max(0, Math.min(dim - 1, Math.floor((p.x + half) / cell)));
+                const gz = Math.max(0, Math.min(dim - 1, Math.floor((p.z + half) / cell)));
+                this._alienGrid[gz * dim + gx].push(a);
+            }
+            this._alienGridBuilt = true;
+        }
+
+        forEachAlienInRadius(x, z, radius, fn) {
+            if (!this._alienGridBuilt) {
+                for (let i = 0; i < this.aliens.length; i++) {
+                    const a = this.aliens[i];
+                    if (!a.dying && a.hp > 0) fn(a);
+                }
+                return;
+            }
+            const dim = this._alienGridDim, cell = this._alienGridCell, half = this._alienGridHalf;
+            const x0 = Math.max(0, Math.min(dim - 1, Math.floor((x - radius + half) / cell)));
+            const x1 = Math.max(0, Math.min(dim - 1, Math.floor((x + radius + half) / cell)));
+            const z0 = Math.max(0, Math.min(dim - 1, Math.floor((z - radius + half) / cell)));
+            const z1 = Math.max(0, Math.min(dim - 1, Math.floor((z + radius + half) / cell)));
+            for (let gz = z0; gz <= z1; gz++) {
+                const row = gz * dim;
+                for (let gx = x0; gx <= x1; gx++) {
+                    const bucket = this._alienGrid[row + gx];
+                    for (let i = 0; i < bucket.length; i++) {
+                        fn(bucket[i]);
+                    }
+                }
+            }
         }
 
         _getGeo(key, factory) {
@@ -961,6 +1004,7 @@
 
             const aiTimeScale = timeStopActive ? 0.0 : (timeSlowActive ? 0.22 : 1.0);
             const dt = rawDt * aiTimeScale;
+            this._rebuildAlienGrid();
 
             this.flowUpdateTimer -= rawDt;
             if (this.flowUpdateTimer <= 0) {
@@ -1140,7 +1184,7 @@
                 const getTurretCoords = (t) => (t.pos || (t.group && t.group.position) || { x: t.x || 0, y: t.y || 0, z: t.z || 0 });
                 if (!a.exitingDoor && !playerCloseOverride && a._turretIgnoreTimer <= 0 && combatCtx.turrets && combatCtx.turrets.length > 0) {
                     const maxTurretScan = a.cfg.isTurretHunter ? Math.min(42, a.cfg.turretAggroRange || 42) : 26;
-                    if (a.aggroTurret && a.aggroTurret.hp > 0 && combatCtx.turrets.includes(a.aggroTurret)) {
+                    if (a.aggroTurret && a.aggroTurret.hp > 0 && !a.aggroTurret._destroyed) {
                         const tp = getTurretCoords(a.aggroTurret);
                         const dAggro = Math.hypot(tp.x - pos.x, tp.z - pos.z);
                         if (dAggro <= maxTurretScan && dAggro * 1.30 < dReal) targetTurret = a.aggroTurret;
@@ -1150,23 +1194,28 @@
                     }
                     if (!targetTurret) {
                         a._turretScanTimer -= rawDt;
-                        if (a._turretScanTimer <= 0 || (a._cachedTurret && a._cachedTurret.hp <= 0)) {
+                        if (a._turretScanTimer <= 0 || (a._cachedTurret && (a._cachedTurret.hp <= 0 || a._cachedTurret._destroyed))) {
                             a._turretScanTimer = 0.24 + Math.random() * 0.08;
                             a._cachedTurret = null;
                             let bestDist = Infinity;
                             // Priority 3: only peel onto an unguarded turret if player is far away and turret is clearly closer
                             const prioDist = Math.min(maxTurretScan, dReal * 0.65);
-                            for (const t of combatCtx.turrets) {
-                                if (!t || t.hp <= 0) continue;
+                            const checkCandTurret = (t) => {
+                                if (!t || t.hp <= 0 || t._destroyed) return;
                                 const tp = getTurretCoords(t);
                                 const dtTur = Math.hypot(tp.x - pos.x, tp.z - pos.z);
                                 if (dtTur < bestDist && dtTur < prioDist) {
                                     bestDist = dtTur;
                                     a._cachedTurret = t;
                                 }
+                            };
+                            if (combatCtx.building && typeof combatCtx.building.forEachTurretInRadius === 'function') {
+                                combatCtx.building.forEachTurretInRadius(pos.x, pos.z, prioDist, checkCandTurret);
+                            } else {
+                                for (let ti = 0; ti < combatCtx.turrets.length; ti++) checkCandTurret(combatCtx.turrets[ti]);
                             }
                         }
-                        if (a._cachedTurret && a._cachedTurret.hp > 0 && combatCtx.turrets.includes(a._cachedTurret)) {
+                        if (a._cachedTurret && a._cachedTurret.hp > 0 && !a._cachedTurret._destroyed) {
                             const tp = getTurretCoords(a._cachedTurret);
                             const dtTur = Math.hypot(tp.x - pos.x, tp.z - pos.z);
                             if (dtTur * 1.35 < dReal) targetTurret = a._cachedTurret;
@@ -1497,13 +1546,20 @@
                             combatCtx.onDamageStructure(blockingStruct, a.damage * 2.5, a);
                         }
                         if (combatCtx.turrets && dmgTurretFn) {
-                            for (let ti = combatCtx.turrets.length - 1; ti >= 0; ti--) {
-                                const tr = combatCtx.turrets[ti];
-                                if (!tr || tr.hp <= 0) continue;
+                            const hitTurretSapper = (tr) => {
+                                if (!tr || tr.hp <= 0 || tr._destroyed) return;
                                 const tp = getTurretCoords(tr);
                                 if (Math.hypot(tp.x - pos.x, tp.z - pos.z) <= 6.2 && Math.abs(tp.y - pos.y) < 4.8) {
                                     dmgTurretFn(tr, a.damage * (a.cfg.turretDmgMult || 2.8), a);
                                 }
+                            };
+                            if (combatCtx.building && typeof combatCtx.building.forEachTurretInRadius === 'function') {
+                                if (!this._sapperHitTurrets) this._sapperHitTurrets = [];
+                                this._sapperHitTurrets.length = 0;
+                                combatCtx.building.forEachTurretInRadius(pos.x, pos.z, 6.2, tr => this._sapperHitTurrets.push(tr));
+                                for (let ti = 0; ti < this._sapperHitTurrets.length; ti++) hitTurretSapper(this._sapperHitTurrets[ti]);
+                            } else {
+                                for (let ti = combatCtx.turrets.length - 1; ti >= 0; ti--) hitTurretSapper(combatCtx.turrets[ti]);
                             }
                         }
                         const realDist = Math.hypot(realPlayerPos.x - pos.x, realPlayerPos.z - pos.z);
@@ -1938,8 +1994,14 @@
                     }
                 }
 
-                for (let i = 0; i < dynBoxes.length; i++) {
-                    this._resolveBoxPush(pos, radius, enemyHeight, dynBoxes[i]);
+                if (typeof this.map.forEachDynamicBoxAround === 'function') {
+                    this.map.forEachDynamicBoxAround(pos.x, pos.z, pad, b => {
+                        this._resolveBoxPush(pos, radius, enemyHeight, b);
+                    });
+                } else {
+                    for (let i = 0; i < dynBoxes.length; i++) {
+                        this._resolveBoxPush(pos, radius, enemyHeight, dynBoxes[i]);
+                    }
                 }
             }
         }

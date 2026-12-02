@@ -1540,8 +1540,8 @@
                 if (active) d.openTimer = 3.2;
             });
 
-            // Steep Wave 7 -> 18+ Hardcore Escalation across All 32 Robot Classes!
-            const total = 15 + waveNum * 7 + Math.max(0, waveNum - 6) * 3;
+            // Steep Wave 7 -> 100+ Hardcore Escalation across All 32 Robot Classes!
+            const total = Math.min(220, 15 + waveNum * 7 + Math.max(0, waveNum - 6) * 3);
             for (let i = 0; i < total; i++) {
                 const r = Math.random();
                 if (waveNum % 5 === 0 && i === total - 1) {
@@ -2079,7 +2079,7 @@
             }
             this._autoSaveTimer -= rawDt;
             if (this._autoSaveTimer <= 0) {
-                this._autoSaveTimer = 12.0;
+                this._autoSaveTimer = 24.0;
                 this.saveProgress(true);
             }
         }

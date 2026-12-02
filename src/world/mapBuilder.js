@@ -52,9 +52,11 @@
             this._boxGridBuilt = false;
             this._boxGridStamp = 0;
             this._dynBoxGrid = Array.from({ length: 24 * 24 }, () => []);
+            this._dynRampGrid = Array.from({ length: 24 * 24 }, () => []);
             this._dynGridStamp = 0;
             this._dynGridSyncedRef = null;
             this._dynGridSyncedLen = -1;
+            this._dynRampSyncedLen = -1;
         }
 
         build() {
@@ -1312,13 +1314,17 @@
         }
 
         _ensureDynamicSpatialGrid() {
-            if (this._dynGridSyncedRef === this.dynamicBoxes && this._dynGridSyncedLen === this.dynamicBoxes.length) {
+            const rampLen = this.dynamicRamps ? this.dynamicRamps.length : 0;
+            if (this._dynGridSyncedRef === this.dynamicBoxes && this._dynGridSyncedLen === this.dynamicBoxes.length && this._dynRampSyncedLen === rampLen) {
                 return;
             }
             const dim = this._segGridDim;
             const cell = this._segGridCell;
             const half = this._segGridHalf;
-            for (let k = 0; k < this._dynBoxGrid.length; k++) this._dynBoxGrid[k].length = 0;
+            for (let k = 0; k < this._dynBoxGrid.length; k++) {
+                this._dynBoxGrid[k].length = 0;
+                this._dynRampGrid[k].length = 0;
+            }
             for (let i = 0; i < this.dynamicBoxes.length; i++) {
                 const b = this.dynamicBoxes[i];
                 const x0 = Math.max(0, Math.min(dim - 1, Math.floor((b.minX - 0.5 + half) / cell)));
@@ -1332,8 +1338,93 @@
                     }
                 }
             }
+            for (let i = 0; i < rampLen; i++) {
+                const r = this.dynamicRamps[i];
+                const x0 = Math.max(0, Math.min(dim - 1, Math.floor((r.minX - 0.5 + half) / cell)));
+                const x1 = Math.max(0, Math.min(dim - 1, Math.floor((r.maxX + 0.5 + half) / cell)));
+                const z0 = Math.max(0, Math.min(dim - 1, Math.floor((r.minZ - 0.5 + half) / cell)));
+                const z1 = Math.max(0, Math.min(dim - 1, Math.floor((r.maxZ + 0.5 + half) / cell)));
+                for (let gz = z0; gz <= z1; gz++) {
+                    const row = gz * dim;
+                    for (let gx = x0; gx <= x1; gx++) {
+                        this._dynRampGrid[row + gx].push(r);
+                    }
+                }
+            }
             this._dynGridSyncedRef = this.dynamicBoxes;
             this._dynGridSyncedLen = this.dynamicBoxes.length;
+            this._dynRampSyncedLen = rampLen;
+        }
+
+        forEachStaticBoxAround(x, z, pad, fn) {
+            if (!this._boxGridBuilt) {
+                for (let i = 0; i < this.boxes.length; i++) fn(this.boxes[i]);
+                return;
+            }
+            const dim = this._segGridDim, cell = this._segGridCell, half = this._segGridHalf;
+            const stamp = ++this._boxGridStamp;
+            const x0 = Math.max(0, Math.min(dim - 1, Math.floor((x - pad + half) / cell)));
+            const x1 = Math.max(0, Math.min(dim - 1, Math.floor((x + pad + half) / cell)));
+            const z0 = Math.max(0, Math.min(dim - 1, Math.floor((z - pad + half) / cell)));
+            const z1 = Math.max(0, Math.min(dim - 1, Math.floor((z + pad + half) / cell)));
+            for (let gz = z0; gz <= z1; gz++) {
+                const row = gz * dim;
+                for (let gx = x0; gx <= x1; gx++) {
+                    const bucket = this._boxGrid[row + gx];
+                    for (let i = 0; i < bucket.length; i++) {
+                        const b = bucket[i];
+                        if (b._staticQueryStamp === stamp) continue;
+                        b._staticQueryStamp = stamp;
+                        fn(b);
+                    }
+                }
+            }
+        }
+
+        forEachDynamicBoxAround(x, z, pad, fn) {
+            if (this.dynamicBoxes.length === 0) return;
+            this._ensureDynamicSpatialGrid();
+            const dim = this._segGridDim, cell = this._segGridCell, half = this._segGridHalf;
+            const stamp = ++this._dynGridStamp;
+            const x0 = Math.max(0, Math.min(dim - 1, Math.floor((x - pad + half) / cell)));
+            const x1 = Math.max(0, Math.min(dim - 1, Math.floor((x + pad + half) / cell)));
+            const z0 = Math.max(0, Math.min(dim - 1, Math.floor((z - pad + half) / cell)));
+            const z1 = Math.max(0, Math.min(dim - 1, Math.floor((z + pad + half) / cell)));
+            for (let gz = z0; gz <= z1; gz++) {
+                const row = gz * dim;
+                for (let gx = x0; gx <= x1; gx++) {
+                    const bucket = this._dynBoxGrid[row + gx];
+                    for (let i = 0; i < bucket.length; i++) {
+                        const b = bucket[i];
+                        if (b._dynQueryStamp === stamp) continue;
+                        b._dynQueryStamp = stamp;
+                        fn(b);
+                    }
+                }
+            }
+        }
+
+        forEachDynamicRampAround(x, z, pad, fn) {
+            if (!this.dynamicRamps || this.dynamicRamps.length === 0) return;
+            this._ensureDynamicSpatialGrid();
+            const dim = this._segGridDim, cell = this._segGridCell, half = this._segGridHalf;
+            const stamp = ++this._dynGridStamp;
+            const x0 = Math.max(0, Math.min(dim - 1, Math.floor((x - pad + half) / cell)));
+            const x1 = Math.max(0, Math.min(dim - 1, Math.floor((x + pad + half) / cell)));
+            const z0 = Math.max(0, Math.min(dim - 1, Math.floor((z - pad + half) / cell)));
+            const z1 = Math.max(0, Math.min(dim - 1, Math.floor((z + pad + half) / cell)));
+            for (let gz = z0; gz <= z1; gz++) {
+                const row = gz * dim;
+                for (let gx = x0; gx <= x1; gx++) {
+                    const bucket = this._dynRampGrid[row + gx];
+                    for (let i = 0; i < bucket.length; i++) {
+                        const r = bucket[i];
+                        if (r._dynQueryStamp === stamp) continue;
+                        r._dynQueryStamp = stamp;
+                        fn(r);
+                    }
+                }
+            }
         }
 
         invalidateDynamicGrid() {
@@ -1777,14 +1868,21 @@
                 return false;
             };
             if (checkRamps(this.ramps)) return true;
-            if (this.dynamicRamps.length > 0 && checkRamps(this.dynamicRamps)) return true;
+            if (this.dynamicRamps.length > 0) {
+                this._ensureDynamicSpatialGrid();
+                const dim = this._segGridDim, cell = this._segGridCell, half = this._segGridHalf;
+                const gx = Math.max(0, Math.min(dim - 1, Math.floor((p.x + half) / cell)));
+                const gz = Math.max(0, Math.min(dim - 1, Math.floor((p.z + half) / cell)));
+                if (checkRamps(this._dynRampGrid[gz * dim + gx])) return true;
+            }
             return false;
         }
 
         getFloorHeightAt(x, z, currentY) {
             let floorY = 0;
             const checkRamps = (list) => {
-                for (const r of list) {
+                for (let i = 0; i < list.length; i++) {
+                    const r = list[i];
                     if (x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ) {
                         const t = r.axis === 'z'
                             ? (z - r.minZ) / (r.maxZ - r.minZ)
@@ -1797,7 +1895,13 @@
                 }
             };
             checkRamps(this.ramps);
-            checkRamps(this.dynamicRamps);
+            if (this.dynamicRamps.length > 0) {
+                this._ensureDynamicSpatialGrid();
+                const dim = this._segGridDim, cell = this._segGridCell, half = this._segGridHalf;
+                const gx = Math.max(0, Math.min(dim - 1, Math.floor((x + half) / cell)));
+                const gz = Math.max(0, Math.min(dim - 1, Math.floor((z + half) / cell)));
+                checkRamps(this._dynRampGrid[gz * dim + gx]);
+            }
 
             const checkBoxes = (list) => {
                 for (let i = 0; i < list.length; i++) {

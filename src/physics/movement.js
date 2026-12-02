@@ -511,73 +511,96 @@
             };
             processRampList(this.map.ramps);
             if (this.map.dynamicRamps && this.map.dynamicRamps.length > 0) {
-                processRampList(this.map.dynamicRamps);
+                if (typeof this.map.forEachDynamicRampAround === 'function') {
+                    const checkSingleRamp = (r) => {
+                        if (pos.x >= r.minX && pos.x <= r.maxX && pos.z >= r.minZ && pos.z <= r.maxZ) {
+                            const t = r.axis === 'z'
+                                ? (pos.z - r.minZ) / (r.maxZ - r.minZ)
+                                : (pos.x - r.minX) / (r.maxX - r.minX);
+                            const clampedT = Math.max(0, Math.min(1, t));
+                            const surfaceY = r.yAtMin + (r.yAtMax - r.yAtMin) * clampedT;
+                            const stepDiff = surfaceY - pos.y;
+                            if (stepDiff <= 0.72 && pos.y >= (r.yBase || 0) - 0.15) {
+                                if (surfaceY > floorHeight) floorHeight = surfaceY;
+                            } else if (pos.y + playerHeight > (r.yBase || 0) + 0.12 && pos.y < surfaceY - 0.35) {
+                                const closestX = Math.max(r.minX, Math.min(pos.x, r.maxX));
+                                const closestZ = Math.max(r.minZ, Math.min(pos.z, r.maxZ));
+                                const dx = pos.x - closestX;
+                                const dz = pos.z - closestZ;
+                                const dist = Math.hypot(dx, dz);
+                                if (dist < radius && dist > 0.0001) {
+                                    const nx = dx / dist, nz = dz / dist;
+                                    pos.x += nx * (radius - dist);
+                                    pos.z += nz * (radius - dist);
+                                    this._clipVelocity(nx, nz);
+                                }
+                            }
+                        }
+                    };
+                    this.map.forEachDynamicRampAround(pos.x, pos.z, radius + 0.5, checkSingleRamp);
+                } else {
+                    processRampList(this.map.dynamicRamps);
+                }
             }
 
             // Check 3D Boxes (static + player-crafted walls, supporting underpasses & BHop auto step-up!)
-            const processBoxList = (boxList) => {
-                for (const b of boxList) {
-                    if (b.isShieldScreen || b.playerPassable || b.isTurretBox) continue;
-                    const closestX = Math.max(b.minX, Math.min(pos.x, b.maxX));
-                    const closestZ = Math.max(b.minZ, Math.min(pos.z, b.maxZ));
-                    const dx = pos.x - closestX;
-                    const dz = pos.z - closestZ;
-                    const distSq = dx * dx + dz * dz;
+            const processSingleBox = (b) => {
+                if (b.isShieldScreen || b.playerPassable || b.isTurretBox) return;
+                const closestX = Math.max(b.minX, Math.min(pos.x, b.maxX));
+                const closestZ = Math.max(b.minZ, Math.min(pos.z, b.maxZ));
+                const dx = pos.x - closestX;
+                const dz = pos.z - closestZ;
+                const distSq = dx * dx + dz * dz;
 
-                    if (distSq >= radius * radius) continue;
+                if (distSq >= radius * radius) return;
 
-                    // Standing on top of box/bridge
-                    if (b.jumpable && pos.y >= b.maxY - 0.54 && this.vel.y <= 1.2) {
-                        if (b.maxY > floorHeight) floorHeight = b.maxY;
-                        continue;
+                if (b.jumpable && pos.y >= b.maxY - 0.54 && this.vel.y <= 1.2) {
+                    if (b.maxY > floorHeight) floorHeight = b.maxY;
+                    return;
+                }
+                if (b.jumpable && b.maxY - pos.y <= 0.54 && pos.y >= b.minY - 0.1) {
+                    if (b.maxY > floorHeight) floorHeight = b.maxY;
+                    return;
+                }
+                if (pos.y + playerHeight <= b.minY + 0.08) return;
+                if (b.minY > 0.4 && pos.y < b.minY && pos.y + playerHeight > b.minY && this.vel.y > 0) {
+                    if (pos.x >= b.minX && pos.x <= b.maxX && pos.z >= b.minZ && pos.z <= b.maxZ) {
+                        pos.y = b.minY - playerHeight;
+                        this.vel.y = 0;
+                        return;
                     }
-
-                    // Smooth BHop Auto-Step onto small lips/curbs (<= 0.5m) without killing horizontal speed!
-                    if (b.jumpable && b.maxY - pos.y <= 0.54 && pos.y >= b.minY - 0.1) {
-                        if (b.maxY > floorHeight) floorHeight = b.maxY;
-                        continue;
-                    }
-
-                    // Completely underneath elevated bridge
-                    if (pos.y + playerHeight <= b.minY + 0.08) {
-                        continue;
-                    }
-
-                    // Head bump against underside of elevated bridge
-                    if (b.minY > 0.4 && pos.y < b.minY && pos.y + playerHeight > b.minY && this.vel.y > 0) {
-                        if (pos.x >= b.minX && pos.x <= b.maxX && pos.z >= b.minZ && pos.z <= b.maxZ) {
-                            pos.y = b.minY - playerHeight;
-                            this.vel.y = 0;
-                            continue;
-                        }
-                    }
-
-                    // Horizontal push + ClipVelocity (smooth wall-slide!)
-                    if (pos.y < b.maxY - 0.12 && pos.y + playerHeight > b.minY + 0.12) {
-                        if (distSq > 0.00001) {
-                            const dist = Math.sqrt(distSq);
-                            const nx = dx / dist;
-                            const nz = dz / dist;
-                            pos.x += nx * (radius - dist);
-                            pos.z += nz * (radius - dist);
-                            this._clipVelocity(nx, nz);
-                        } else {
-                            const pushLeft = Math.abs(pos.x - b.minX);
-                            const pushRight = Math.abs(b.maxX - pos.x);
-                            const pushBack = Math.abs(pos.z - b.minZ);
-                            const pushFront = Math.abs(b.maxZ - pos.z);
-                            const m = Math.min(pushLeft, pushRight, pushBack, pushFront);
-                            if (m === pushLeft) { pos.x = b.minX - radius; this._clipVelocity(-1, 0); }
-                            else if (m === pushRight) { pos.x = b.maxX + radius; this._clipVelocity(1, 0); }
-                            else if (m === pushBack) { pos.z = b.minZ - radius; this._clipVelocity(0, -1); }
-                            else { pos.z = b.maxZ + radius; this._clipVelocity(0, 1); }
-                        }
+                }
+                if (pos.y < b.maxY - 0.12 && pos.y + playerHeight > b.minY + 0.12) {
+                    if (distSq > 0.00001) {
+                        const dist = Math.sqrt(distSq);
+                        const nx = dx / dist;
+                        const nz = dz / dist;
+                        pos.x += nx * (radius - dist);
+                        pos.z += nz * (radius - dist);
+                        this._clipVelocity(nx, nz);
+                    } else {
+                        const pushLeft = Math.abs(pos.x - b.minX);
+                        const pushRight = Math.abs(b.maxX - pos.x);
+                        const pushBack = Math.abs(pos.z - b.minZ);
+                        const pushFront = Math.abs(b.maxZ - pos.z);
+                        const m = Math.min(pushLeft, pushRight, pushBack, pushFront);
+                        if (m === pushLeft) { pos.x = b.minX - radius; this._clipVelocity(-1, 0); }
+                        else if (m === pushRight) { pos.x = b.maxX + radius; this._clipVelocity(1, 0); }
+                        else if (m === pushBack) { pos.z = b.minZ - radius; this._clipVelocity(0, -1); }
+                        else { pos.z = b.maxZ + radius; this._clipVelocity(0, 1); }
                     }
                 }
             };
-            processBoxList(this.map.boxes);
-            if (this.map.dynamicBoxes && this.map.dynamicBoxes.length > 0) {
-                processBoxList(this.map.dynamicBoxes);
+            if (typeof this.map.forEachStaticBoxAround === 'function') {
+                this.map.forEachStaticBoxAround(pos.x, pos.z, radius + 0.5, processSingleBox);
+                if (this.map.dynamicBoxes && this.map.dynamicBoxes.length > 0) {
+                    this.map.forEachDynamicBoxAround(pos.x, pos.z, radius + 0.5, processSingleBox);
+                }
+            } else {
+                for (let i = 0; i < this.map.boxes.length; i++) processSingleBox(this.map.boxes[i]);
+                if (this.map.dynamicBoxes) {
+                    for (let i = 0; i < this.map.dynamicBoxes.length; i++) processSingleBox(this.map.dynamicBoxes[i]);
+                }
             }
 
             // Ground / Ramp / Platform landing & grounded ramp-hugging

@@ -1182,7 +1182,7 @@
             gameCtx.showToast('УДАР ТИТАНА!', '#fb923c');
         }
 
-        damageAlien(alien, damage, hitPoint, fxColor, isHeadshot, critMult, gameCtx) {
+        damageAlien(alien, damage, hitPoint, fxColor, isHeadshot, critMult, gameCtx, fxOpts) {
             if (alien.dying || alien.hp <= 0) return false;
 
             let finalDmg = damage;
@@ -1201,10 +1201,12 @@
             alien.hitFlash = 0.12;
             alien.flinchTimer = 0.16;
             alien._revealTimer = 2.2;
-            const activeP = this.particles.length;
-            if (activeP < 56 || isHeadshot) {
-                const pCount = activeP >= 32 ? (isHeadshot ? 3 : 2) : (isHeadshot ? 8 : 4);
-                this._spawnParticles(hitPoint, fxColor, pCount, 6);
+            if (!fxOpts || !fxOpts.silentFx) {
+                const activeP = this.particles.length;
+                if (activeP < 56 || isHeadshot) {
+                    const pCount = activeP >= 32 ? (isHeadshot ? 3 : 2) : (isHeadshot ? 8 : 4);
+                    this._spawnParticles(hitPoint, fxColor, pCount, 6);
+                }
             }
 
             if (alien.hp <= 0) {
