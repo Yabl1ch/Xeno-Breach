@@ -1651,7 +1651,8 @@
                 life: permanent ? Infinity : duration,
                 maxLife: permanent ? Infinity : duration,
                 fireTimer: Math.random() * 0.15,
-                _scanTimer: Math.random() * 0.25,
+                _scanTimer: 0,
+                _losHoldTimer: 0.2,
                 _yaw: 0,
                 _pitch: 0,
                 _spinAngle: 0,
@@ -1667,12 +1668,12 @@
             };
 
             if (!customStats || !customStats.noBox) {
-                // Register soft turret collision against robots (robots must walk around or break the turret!)
+                // Register soft turret collision against robots without blocking BFS ground navigation
                 const tBox = {
                     minX: x - 0.85, maxX: x + 0.85,
                     minY: y, maxY: y + 1.9,
                     minZ: z - 0.85, maxZ: z + 0.85,
-                    jumpable: false, navSolid: true, isTurretBox: true,
+                    jumpable: false, navSolid: false, isTurretBox: true,
                     turretRef: tObj
                 };
                 tObj.box = tBox;
@@ -1706,13 +1707,97 @@
             const headOrigin = this._vHeadOrigin;
             const aCenter = this._vTargetCenter;
             const turretCount = this.turrets.length;
-            const scanCdBase = turretCount > 250 ? 0.85 : (turretCount > 48 ? 0.40 : 0.24);
+            const scanCdBase = turretCount > 600 ? 0.28 : (turretCount > 150 ? 0.18 : 0.10);
             let tracerBudget = turretCount > 16 ? 12 : 64;
             let soundBudget = turretCount > 12 ? 2 : 16;
-            let scanBudget = turretCount > 150 ? 64 : 512;
+            let scanBudget = turretCount > 150 ? Math.max(128, Math.ceil(turretCount * 0.25)) : 512;
             let hitFxBudget = turretCount > 80 ? 10 : 128;
             this._fxTick = (this._fxTick + 1) % 3;
             const useSpatialAliens = Boolean(this.enemies && typeof this.enemies.forEachAlienInRadius === 'function');
+            const hasLiveAliens = Boolean(this.enemies && this.enemies.aliens && this.enemies.aliens.length > 0);
+
+            // Fair round-robin target acquisition pre-pass so occluded/far turrets can never starve point-blank turrets
+            if (turretCount > 0 && hasLiveAliens && scanBudget > 0) {
+                let cursor = (this._turretScanCursor || 0) % turretCount;
+                const checkTurretLOS = (hx, hy, hz, cand) => {
+                    if (!cand || cand.dying || cand.hp <= 0) return false;
+                    const ap = cand.group.position;
+                    const sc = cand.baseScale || 1;
+                    if (this.map.hasLineOfSight(hx, hy, hz, ap.x, ap.y + 1.35 * sc, ap.z)) return true;
+                    return this.map.hasLineOfSight(hx, hy, hz, ap.x, ap.y + 1.92 * sc, ap.z);
+                };
+                for (let step = 0; step < turretCount; step++) {
+                    const ti = (cursor + step) % turretCount;
+                    const t = this.turrets[ti];
+                    if (!t || t.isRepair || t.hp <= 0 || (!t.permanent && t.life <= 0)) continue;
+                    if ((t._scanTimer || 0) > 0) continue;
+                    scanBudget--;
+                    t._scanTimer = scanCdBase + Math.random() * 0.12;
+                    t._losHoldTimer = 0.20 + Math.random() * 0.08;
+                    const hx = t.x, hy = t.y + 1.35, hz = t.z;
+                    let picked = null;
+                    const maxRangeSq = t.range * t.range;
+                    let c1 = null, c2 = null, c3 = null;
+                    let d1 = maxRangeSq, d2 = maxRangeSq, d3 = maxRangeSq;
+                    const evalCand = (a) => {
+                        if (a.dying || a.hp <= 0) return;
+                        const ap = a.group.position;
+                        const dx = ap.x - hx;
+                        const dy = ap.y + 1.35 * a.baseScale - hy;
+                        const dz = ap.z - hz;
+                        const dSq = dx * dx + dy * dy + dz * dz;
+                        if (dSq < d1) {
+                            d3 = d2; c3 = c2; d2 = d1; c2 = c1; d1 = dSq; c1 = a;
+                        } else if (dSq < d2) {
+                            d3 = d2; c3 = c2; d2 = dSq; c2 = a;
+                        } else if (dSq < d3) {
+                            d3 = dSq; c3 = a;
+                        }
+                    };
+                    if (useSpatialAliens) {
+                        this.enemies.forEachAlienInRadius(hx, hz, t.range, evalCand);
+                    } else {
+                        const aliens = this.enemies.aliens;
+                        for (let ai = 0; ai < aliens.length; ai++) evalCand(aliens[ai]);
+                    }
+                    if (checkTurretLOS(hx, hy, hz, c1)) picked = c1;
+                    else if (checkTurretLOS(hx, hy, hz, c2)) picked = c2;
+                    else if (checkTurretLOS(hx, hy, hz, c3)) picked = c3;
+                    else if (c3) {
+                        let bestDistSq = maxRangeSq;
+                        let extraChecks = 0;
+                        const fallbackEval = (a) => {
+                            if (a.dying || a.hp <= 0 || a === c1 || a === c2 || a === c3 || extraChecks >= 10) return;
+                            const ap = a.group.position;
+                            const sc = a.baseScale || 1;
+                            const ay = ap.y + 1.35 * sc;
+                            const dx = ap.x - hx;
+                            const dy = ay - hy;
+                            const dz = ap.z - hz;
+                            const dSq = dx * dx + dy * dy + dz * dz;
+                            if (dSq < bestDistSq) {
+                                extraChecks++;
+                                if (this.map.hasLineOfSight(hx, hy, hz, ap.x, ay, ap.z) ||
+                                    this.map.hasLineOfSight(hx, hy, hz, ap.x, ap.y + 1.92 * sc, ap.z)) {
+                                    bestDistSq = dSq;
+                                    picked = a;
+                                }
+                            }
+                        };
+                        if (useSpatialAliens) this.enemies.forEachAlienInRadius(hx, hz, t.range, fallbackEval);
+                        else {
+                            const aliens = this.enemies.aliens;
+                            for (let ai = 0; ai < aliens.length; ai++) fallbackEval(aliens[ai]);
+                        }
+                    }
+                    t._cachedTarget = picked;
+                    if (scanBudget <= 0) {
+                        cursor = (ti + 1) % turretCount;
+                        break;
+                    }
+                }
+                this._turretScanCursor = scanBudget > 0 ? 0 : cursor;
+            }
 
             for (let i = turretCount - 1; i >= 0; i--) {
                 const t = this.turrets[i];
@@ -1761,74 +1846,33 @@
                     continue;
                 }
 
-                // Acquire nearest visible live alien (time-sliced spatial lookup for 2,000+ turret scale)
+                // Validate cached target range & periodic LOS; re-arm _scanTimer immediately if target died/occluded
                 t._scanTimer = (t._scanTimer || 0) - dt;
+                t._losHoldTimer = (t._losHoldTimer || 0) - dt;
                 let target = t._cachedTarget && !t._cachedTarget.dying && t._cachedTarget.hp > 0 ? t._cachedTarget : null;
                 if (target) {
                     const cp = target.group.position;
+                    const sc = target.baseScale || 1;
                     const rangeSq = t.range * t.range;
-                    const curDSq = (cp.x - headOrigin.x) ** 2 + (cp.y + 1.35 * target.baseScale - headOrigin.y) ** 2 + (cp.z - headOrigin.z) ** 2;
-                    if (curDSq > rangeSq) target = null;
-                }
-                if ((!target || t._scanTimer <= 0) && scanBudget > 0) {
-                    scanBudget--;
-                    t._scanTimer = scanCdBase + Math.random() * 0.22;
-                    target = null;
-                    const maxRangeSq = t.range * t.range;
-                    let c1 = null, c2 = null, c3 = null;
-                    let d1 = maxRangeSq, d2 = maxRangeSq, d3 = maxRangeSq;
-                    const hx = headOrigin.x, hy = headOrigin.y, hz = headOrigin.z;
-                    const evalCand = (a) => {
-                        if (a.dying || a.hp <= 0) return;
-                        const ap = a.group.position;
-                        const dx = ap.x - hx;
-                        const dy = ap.y + 1.35 * a.baseScale - hy;
-                        const dz = ap.z - hz;
-                        const dSq = dx * dx + dy * dy + dz * dz;
-                        if (dSq < d1) {
-                            d3 = d2; c3 = c2; d2 = d1; c2 = c1; d1 = dSq; c1 = a;
-                        } else if (dSq < d2) {
-                            d3 = d2; c3 = c2; d2 = dSq; c2 = a;
-                        } else if (dSq < d3) {
-                            d3 = dSq; c3 = a;
-                        }
-                    };
-                    if (useSpatialAliens) {
-                        this.enemies.forEachAlienInRadius(hx, hz, t.range, evalCand);
-                    } else {
-                        const aliens = this.enemies.aliens;
-                        for (let ai = 0; ai < aliens.length; ai++) evalCand(aliens[ai]);
-                    }
-                    const checkLOS = (cand) => {
-                        if (!cand) return false;
-                        const ap = cand.group.position;
-                        return this.map.hasLineOfSight(hx, hy, hz, ap.x, ap.y + 1.35 * cand.baseScale, ap.z);
-                    };
-                    if (checkLOS(c1)) target = c1;
-                    else if (checkLOS(c2)) target = c2;
-                    else if (checkLOS(c3)) target = c3;
-                    else if (c3 && turretCount <= 120) {
-                        let bestDistSq = maxRangeSq;
-                        const fallbackEval = (a) => {
-                            if (a.dying || a.hp <= 0 || a === c1 || a === c2 || a === c3) return;
-                            const ap = a.group.position;
-                            const ay = ap.y + 1.35 * a.baseScale;
-                            const dx = ap.x - hx;
-                            const dy = ay - hy;
-                            const dz = ap.z - hz;
-                            const dSq = dx * dx + dy * dy + dz * dz;
-                            if (dSq < bestDistSq && this.map.hasLineOfSight(hx, hy, hz, ap.x, ay, ap.z)) {
-                                bestDistSq = dSq;
-                                target = a;
-                            }
-                        };
-                        if (useSpatialAliens) this.enemies.forEachAlienInRadius(hx, hz, t.range, fallbackEval);
-                        else {
-                            const aliens = this.enemies.aliens;
-                            for (let ai = 0; ai < aliens.length; ai++) fallbackEval(aliens[ai]);
+                    const curDSq = (cp.x - headOrigin.x) ** 2 + (cp.y + 1.35 * sc - headOrigin.y) ** 2 + (cp.z - headOrigin.z) ** 2;
+                    if (curDSq > rangeSq) {
+                        target = null;
+                        t._cachedTarget = null;
+                        t._scanTimer = 0;
+                    } else if (t._losHoldTimer <= 0) {
+                        t._losHoldTimer = 0.20 + Math.random() * 0.08;
+                        const stillVisible = this.map.hasLineOfSight(headOrigin.x, headOrigin.y, headOrigin.z, cp.x, cp.y + 1.35 * sc, cp.z) ||
+                            this.map.hasLineOfSight(headOrigin.x, headOrigin.y, headOrigin.z, cp.x, cp.y + 1.92 * sc, cp.z);
+                        if (!stillVisible) {
+                            target = null;
+                            t._cachedTarget = null;
+                            t._scanTimer = 0;
                         }
                     }
-                    t._cachedTarget = target;
+                } else if (t._cachedTarget) {
+                    // Target just died this frame or exited: re-arm immediate scan on next tick
+                    t._cachedTarget = null;
+                    t._scanTimer = Math.min(t._scanTimer, 0.02);
                 }
 
                 if (target) {
@@ -1844,8 +1888,9 @@
                     let diff = targetYaw - (t._yaw || 0);
                     while (diff > Math.PI) diff -= Math.PI * 2;
                     while (diff < -Math.PI) diff += Math.PI * 2;
-                    t._yaw = (t._yaw || 0) + diff * Math.min(1, dt * 12);
-                    t._pitch = (t._pitch || 0) + (targetPitch - (t._pitch || 0)) * Math.min(1, dt * 10);
+                    const yawSpeed = flatD < 14 ? 20 : 14;
+                    t._yaw = (t._yaw || 0) + diff * Math.min(1, dt * yawSpeed);
+                    t._pitch = (t._pitch || 0) + (targetPitch - (t._pitch || 0)) * Math.min(1, dt * 12);
                     t.headPivot.rotation.y = t._yaw;
                     t.headPivot.rotation.x = t._pitch;
 
@@ -1856,7 +1901,7 @@
                     const fireDt = (t.empSlowTimer > 0 ? dt * 0.45 : dt) * armorTurretMult;
                     t.spinVel = t.isGatling ? (t.empSlowTimer > 0 ? 14 : 32) : 0;
                     t.fireTimer -= fireDt;
-                    if (t.fireTimer <= 0 && Math.abs(diff) < 0.45) {
+                    if (t.fireTimer <= 0 && Math.abs(diff) < 0.52) {
                         t.fireTimer = t.fireInterval;
                         t.recoilOffset = t.isGatling ? 0.08 : 0.14;
                         if (this._useInstancedTurrets) {
@@ -1873,7 +1918,7 @@
                         const distAlienToPlayer = (gameCtx && gameCtx.playerPos)
                             ? Math.hypot(tp.x - gameCtx.playerPos.x, tp.z - gameCtx.playerPos.z)
                             : 999;
-                        const canPullTurretAggro = (target._turretIgnoreTimer || 0) <= 0 && distAlienToPlayer > 28;
+                        const canPullTurretAggro = (target._turretIgnoreTimer || 0) <= 0 && distAlienToPlayer > 28 && (target.ranged || t.y <= 2.1);
                         if (t.isMortar) {
                             combat._spawnShockwave(aCenter, 6.5, t.color, 0.34);
                             combat._spawnParticles(aCenter, t.color, 10, 10);

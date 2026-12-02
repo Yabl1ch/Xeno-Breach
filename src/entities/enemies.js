@@ -1186,8 +1186,10 @@
                     const maxTurretScan = a.cfg.isTurretHunter ? Math.min(42, a.cfg.turretAggroRange || 42) : 26;
                     if (a.aggroTurret && a.aggroTurret.hp > 0 && !a.aggroTurret._destroyed) {
                         const tp = getTurretCoords(a.aggroTurret);
+                        const dyAggro = tp.y - pos.y;
                         const dAggro = Math.hypot(tp.x - pos.x, tp.z - pos.z);
-                        if (dAggro <= maxTurretScan && dAggro * 1.30 < dReal) targetTurret = a.aggroTurret;
+                        const reachableY = !a.ranged ? (dyAggro <= 2.15 && dyAggro >= -3.0) : (dyAggro <= 6.5 && dyAggro >= -4.0);
+                        if (reachableY && dAggro <= maxTurretScan && dAggro * 1.30 < dReal) targetTurret = a.aggroTurret;
                         else a.aggroTurret = null;
                     } else {
                         a.aggroTurret = null;
@@ -1198,16 +1200,22 @@
                             a._turretScanTimer = 0.24 + Math.random() * 0.08;
                             a._cachedTurret = null;
                             let bestDist = Infinity;
-                            // Priority 3: only peel onto an unguarded turret if player is far away and turret is clearly closer
+                            let turretLosChecks = 0;
+                            // Priority 3: only peel onto a reachable, visible turret when player is distant
                             const prioDist = Math.min(maxTurretScan, dReal * 0.65);
                             const checkCandTurret = (t) => {
                                 if (!t || t.hp <= 0 || t._destroyed) return;
                                 const tp = getTurretCoords(t);
+                                const dyTur = tp.y - pos.y;
+                                if (!a.ranged ? (dyTur > 2.15 || dyTur < -3.0) : (dyTur > 6.5 || dyTur < -4.0)) return;
                                 const dtTur = Math.hypot(tp.x - pos.x, tp.z - pos.z);
-                                if (dtTur < bestDist && dtTur < prioDist) {
-                                    bestDist = dtTur;
-                                    a._cachedTurret = t;
+                                if (dtTur >= bestDist || dtTur >= prioDist) return;
+                                if (turretLosChecks < 6 && (dtTur > 5.0 || a.ranged)) {
+                                    turretLosChecks++;
+                                    if (!this.map.hasLineOfSight(pos.x, pos.y + 1.5 * a.baseScale, pos.z, tp.x, tp.y + 1.15, tp.z, true)) return;
                                 }
+                                bestDist = dtTur;
+                                a._cachedTurret = t;
                             };
                             if (combatCtx.building && typeof combatCtx.building.forEachTurretInRadius === 'function') {
                                 combatCtx.building.forEachTurretInRadius(pos.x, pos.z, prioDist, checkCandTurret);
@@ -1217,8 +1225,10 @@
                         }
                         if (a._cachedTurret && a._cachedTurret.hp > 0 && !a._cachedTurret._destroyed) {
                             const tp = getTurretCoords(a._cachedTurret);
+                            const dyCached = tp.y - pos.y;
                             const dtTur = Math.hypot(tp.x - pos.x, tp.z - pos.z);
-                            if (dtTur * 1.35 < dReal) targetTurret = a._cachedTurret;
+                            const reachableCached = !a.ranged ? (dyCached <= 2.15 && dyCached >= -3.0) : (dyCached <= 6.5 && dyCached >= -4.0);
+                            if (reachableCached && dtTur * 1.35 < dReal) targetTurret = a._cachedTurret;
                             else a._cachedTurret = null;
                         }
                     }
@@ -1266,18 +1276,16 @@
                     a._losTimer -= rawDt;
                     if (a._losTimer <= 0 || a.sniperAimTimer > 0) {
                         a._losTimer = 0.09 + Math.random() * 0.04;
-                        const muzzleY = pos.y + 1.65 * a.baseScale;
-                        const targetY = playerPos.y + 1.35;
-                        let clearLOS = distToPlayer < 78 && this.map.hasLineOfSight(
-                            pos.x, muzzleY, pos.z,
-                            playerPos.x, targetY, playerPos.z,
-                            true
-                        );
-                        if (clearLOS && a.ranged && distToPlayer > 7.5) {
-                            // Verify torso/barrel height isn't clipped by waist-high cover edge
+                        const muzzleY = pos.y + 1.62 * a.baseScale;
+                        let clearLOS = false;
+                        if (distToPlayer < 78) {
                             clearLOS = this.map.hasLineOfSight(
-                                pos.x, pos.y + 1.05 * a.baseScale, pos.z,
-                                playerPos.x, playerPos.y + 1.0, playerPos.z,
+                                pos.x, muzzleY, pos.z,
+                                playerPos.x, playerPos.y + 1.42, playerPos.z,
+                                true
+                            ) || this.map.hasLineOfSight(
+                                pos.x, pos.y + 1.25 * a.baseScale, pos.z,
+                                playerPos.x, playerPos.y + 1.05, playerPos.z,
                                 true
                             );
                         }
@@ -1303,12 +1311,19 @@
                         a._structTimer = 0.12 + Math.random() * 0.04;
                         a._cachedBlockingStruct = null;
                         if (combatCtx.building && combatCtx.building.structures.length > 0) {
-                            const probeDist = a.radius + (a.ranged && !hasLOS ? 3.2 : 2.2);
-                            const probe = this.map.segmentHitsObstacle(
-                                pos.x, pos.y + 1.15, pos.z,
-                                pos.x + toPlayer.x * probeDist, pos.y + 1.15, pos.z + toPlayer.z * probeDist,
+                            const probeDist = a.radius + (a.ranged && !hasLOS ? 3.5 : 2.6);
+                            let probe = this.map.segmentHitsObstacle(
+                                pos.x, pos.y + 0.85, pos.z,
+                                pos.x + toPlayer.x * probeDist, pos.y + 0.85, pos.z + toPlayer.z * probeDist,
                                 { expand: 0.28 }
                             );
+                            if (!(probe.hit && probe.box && probe.box.structureRef)) {
+                                probe = this.map.segmentHitsObstacle(
+                                    pos.x, pos.y + 1.35, pos.z,
+                                    pos.x + toPlayer.x * probeDist, pos.y + 1.35, pos.z + toPlayer.z * probeDist,
+                                    { expand: 0.28 }
+                                );
+                            }
                             if (probe.hit && probe.box && probe.box.structureRef) {
                                 a._cachedBlockingStruct = probe.box.structureRef;
                             }
@@ -1357,7 +1372,7 @@
                         moving = true;
                         wantsMove = true;
                     } else if (distToPlayer > desiredDist || !hasLOS || a._pushOverrideTimer > 0) {
-                        if (!hasLOS && !targetTurret && this.map.sampleFlowDirection(pos.x, pos.z, flowVec)) {
+                        if (!hasLOS && !(targetTurret && hasLOS) && this.map.sampleFlowDirection(pos.x, pos.z, flowVec)) {
                             // Follow clean BFS flow-field path around walls without side-to-side strafe jitter
                             moveDir.copy(flowVec);
                         } else {
