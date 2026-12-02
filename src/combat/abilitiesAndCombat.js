@@ -84,11 +84,19 @@
             this._freeParticles = [];
             this._freeTracers = [];
             this._freeShockwaves = [];
+            this._freeFlames = [];
+            this._flameGeo = new THREE.DodecahedronGeometry(0.25, 0);
             this._maxParticles = 84;
             this._maxTracers = 48;
             this._maxShockwaves = 16;
+            this._maxFlames = 40;
             this._vMid = new THREE.Vector3();
             this._vDiff = new THREE.Vector3();
+            this._vRayScreen = new THREE.Vector2();
+            this._vRayEnd = new THREE.Vector3();
+            this._vTmpDir = new THREE.Vector3();
+            this._vTmpPos = new THREE.Vector3();
+            this._vTmpBounce = new THREE.Vector3();
         }
 
         _buildShieldDome() {
@@ -109,7 +117,7 @@
         reset() {
             this.playerOrbs.forEach(o => this.scene.remove(o.mesh));
             this.playerOrbs = [];
-            this.flamePuffs.forEach(f => this.scene.remove(f.mesh));
+            this.flamePuffs.forEach(f => { f.mesh.visible = false; f.hitSet.clear(); this._freeFlames.push(f); });
             this.flamePuffs = [];
             this.firePools.forEach(p => this.scene.remove(p.mesh));
             this.firePools = [];
@@ -609,10 +617,11 @@
                 if (a.dying) continue;
                 const d = a.group.position.distanceTo(pPos);
                 if (d <= radius + a.radius) {
-                    const pushDir = a.group.position.clone().sub(pPos).setY(0).normalize();
+                    const pushDir = this._vTmpDir.copy(a.group.position).sub(pPos).setY(0).normalize();
                     a.knockVel.addScaledVector(pushDir, 28);
                     a.shockTimer = Math.max(a.shockTimer, 3.8);
-                    this.damageAlien(a, dmg, a.group.position.clone().add(new THREE.Vector3(0, 1.4, 0)), 0x4ade80, false, 1.75, gameCtx);
+                    const hitPos = this._vTmpPos.set(a.group.position.x, a.group.position.y + 1.4, a.group.position.z);
+                    this.damageAlien(a, dmg, hitPos, 0x4ade80, false, 1.75, gameCtx);
                 }
             }
 
@@ -620,8 +629,12 @@
             for (let b = this.enemies.enemyBullets.length - 1; b >= 0; b--) {
                 const bul = this.enemies.enemyBullets[b];
                 if (bul.mesh.position.distanceTo(pPos) <= 18) {
-                    if (bul.ringMesh) this.scene.remove(bul.ringMesh);
-                    this.scene.remove(bul.mesh);
+                    if (this.enemies.releaseEnemyBullet) {
+                        this.enemies.releaseEnemyBullet(bul);
+                    } else {
+                        if (bul.ringMesh) this.scene.remove(bul.ringMesh);
+                        this.scene.remove(bul.mesh);
+                    }
                     this.enemies.enemyBullets.splice(b, 1);
                 }
             }
@@ -692,19 +705,28 @@
         _collectTargetMeshes(includeWaveButtons) {
             const targetMeshes = [];
             if (includeWaveButtons) {
-                for (const wm of this.map.waveButtonMeshes) targetMeshes.push(wm);
+                for (let i = 0; i < this.map.waveButtonMeshes.length; i++) targetMeshes.push(this.map.waveButtonMeshes[i]);
             }
-            for (const a of this.enemies.aliens) {
-                if (!a.dying) targetMeshes.push(a.group);
+            const aliens = this.enemies.aliens;
+            for (let i = 0; i < aliens.length; i++) {
+                const a = aliens[i];
+                if (!a.dying) {
+                    if (a.hitMeshes && a.hitMeshes.length > 0) {
+                        for (let k = 0; k < a.hitMeshes.length; k++) targetMeshes.push(a.hitMeshes[k]);
+                    } else {
+                        targetMeshes.push(a.group);
+                    }
+                }
             }
-            for (const b of this.map.barrels) {
-                if (b.alive) targetMeshes.push(b.group);
+            const barrels = this.map.barrels;
+            for (let i = 0; i < barrels.length; i++) {
+                if (barrels[i].alive) targetMeshes.push(barrels[i].group);
             }
-            for (const cm of this.map.coverMeshes) {
-                targetMeshes.push(cm);
-            }
+            const covers = this.map.coverMeshes;
+            for (let i = 0; i < covers.length; i++) targetMeshes.push(covers[i]);
             if (this.map.dynamicCoverMeshes && this.map.dynamicCoverMeshes.length > 0) {
-                for (const dcm of this.map.dynamicCoverMeshes) targetMeshes.push(dcm);
+                const dyn = this.map.dynamicCoverMeshes;
+                for (let i = 0; i < dyn.length; i++) targetMeshes.push(dyn[i]);
             }
             return targetMeshes;
         }
@@ -719,29 +741,42 @@
                 * (this.polymerFireBuffTimer > 0 ? 1.4 : 1.0);
             const triggerPolyBurst = stats.polyBurst && (this.shotCounter % 4 === 0);
 
-            // 1. FLAMETHROWER
+            // 1. FLAMETHROWER (pooled puffs)
             if (weaponCfg.kind === 'flame') {
-                const dir = new THREE.Vector3(
+                const dir = this._vTmpDir.set(
                     (Math.random() - 0.5) * stats.spread,
                     (Math.random() - 0.5) * stats.spread,
                     -1
                 ).normalize().applyQuaternion(this.camera.quaternion);
 
-                const puff = new THREE.Mesh(
-                    new THREE.DodecahedronGeometry(0.25, 0),
-                    new THREE.MeshBasicMaterial({ color: Math.random() > 0.35 ? 0xff6b2b : 0xfacc15, transparent: true, opacity: 0.9 })
-                );
-                puff.position.copy(muzzleWorld);
-                this.scene.add(puff);
-
-                this.flamePuffs.push({
-                    mesh: puff,
-                    vel: dir.multiplyScalar(27 + Math.random() * 4),
-                    damage: stats.damage * dmgMult,
-                    life: 0.58,
-                    maxLife: 0.58,
-                    hitSet: new Set()
-                });
+                let f = this._freeFlames.length > 0 ? this._freeFlames.pop() : null;
+                const wantCol = Math.random() > 0.35 ? 0xff6b2b : 0xfacc15;
+                if (!f) {
+                    const puff = new THREE.Mesh(
+                        this._flameGeo,
+                        new THREE.MeshBasicMaterial({ color: wantCol, transparent: true, opacity: 0.9 })
+                    );
+                    this.scene.add(puff);
+                    f = { mesh: puff, vel: new THREE.Vector3(), hitSet: new Set() };
+                } else {
+                    if (f.mesh.material && f.mesh.material.color) f.mesh.material.color.setHex(wantCol);
+                    f.mesh.material.opacity = 0.9;
+                    f.mesh.scale.setScalar(1);
+                    f.mesh.visible = true;
+                    f.hitSet.clear();
+                }
+                if (this.flamePuffs.length >= this._maxFlames) {
+                    const old = this.flamePuffs.shift();
+                    old.mesh.visible = false;
+                    old.hitSet.clear();
+                    this._freeFlames.push(old);
+                }
+                f.mesh.position.copy(muzzleWorld);
+                f.vel.copy(dir).multiplyScalar(27 + Math.random() * 4);
+                f.damage = stats.damage * dmgMult;
+                f.life = 0.58;
+                f.maxLife = 0.58;
+                this.flamePuffs.push(f);
                 return;
             }
 
@@ -862,25 +897,29 @@
 
                     for (let bounce = 0; bounce < 4; bounce++) {
                         let nextAlien = null;
-                        let bestDist = 15.5;
-                        for (const cand of this.enemies.aliens) {
+                        let bestDistSq = 15.5 * 15.5;
+                        for (let ci = 0; ci < this.enemies.aliens.length; ci++) {
+                            const cand = this.enemies.aliens[ci];
                             if (hitChain.has(cand) || cand.dying || cand.hp <= 0) continue;
-                            const cPos = cand.group.position.clone().add(new THREE.Vector3(0, 1.4, 0));
-                            const d = cPos.distanceTo(currPos);
-                            if (d < bestDist) {
-                                bestDist = d;
+                            const cp = cand.group.position;
+                            const dx = cp.x - currPos.x;
+                            const dy = (cp.y + 1.4) - currPos.y;
+                            const dz = cp.z - currPos.z;
+                            const dSq = dx * dx + dy * dy + dz * dz;
+                            if (dSq < bestDistSq) {
+                                bestDistSq = dSq;
                                 nextAlien = cand;
                             }
                         }
                         if (!nextAlien) break;
                         hitChain.add(nextAlien);
-                        const nextPos = nextAlien.group.position.clone().add(new THREE.Vector3(0, 1.4, 0));
+                        const nextPos = this._vTmpBounce.set(nextAlien.group.position.x, nextAlien.group.position.y + 1.4, nextAlien.group.position.z);
                         this._spawnTracer(currPos, nextPos, 0x34d399, 0.065);
                         nextAlien.shockTimer = 1.6;
                         if (this.damageAlien(nextAlien, stats.damage * dmgMult * 0.8, nextPos, 0x6ee7b7, false, stats.critMult, gameCtx)) {
                             anyKill = true;
                         }
-                        currPos = nextPos;
+                        currPos.copy(nextPos);
                     }
                     this.sound.playHit(anyKill);
                     XB.events.emit('combat:hit', { kill: anyKill });
@@ -897,10 +936,10 @@
                 const sx = (Math.random() - 0.5) * 2 * stats.spread * aimSpreadMult;
                 const sy = (Math.random() - 0.5) * 2 * stats.spread * aimSpreadMult;
 
-                this.raycaster.setFromCamera(new THREE.Vector2(sx, sy), this.camera);
+                this.raycaster.setFromCamera(this._vRayScreen.set(sx, sy), this.camera);
                 const hits = this.raycaster.intersectObjects(targetMeshes, true);
 
-                let endPoint = new THREE.Vector3();
+                const endPoint = this._vRayEnd;
                 this.raycaster.ray.at(240, endPoint);
 
                 const hitAliensThisRay = new Set();
@@ -954,9 +993,11 @@
                         // Attachment Core Perk: every 4th shot triggers small plasma splash!
                         if (triggerPolyBurst && p === 0) {
                             this._spawnShockwave(h.point, 4.2, 0xf97316, 0.24);
-                            for (const nearby of this.enemies.aliens) {
+                            for (let ni = 0; ni < this.enemies.aliens.length; ni++) {
+                                const nearby = this.enemies.aliens[ni];
                                 if (!nearby.dying && nearby !== alien && nearby.group.position.distanceTo(h.point) < 4.5) {
-                                    this.damageAlien(nearby, dmg * 0.55, nearby.group.position.clone().add(new THREE.Vector3(0, 1.3, 0)), 0xf97316, false, stats.critMult, gameCtx);
+                                    const nPos = this._vTmpPos.set(nearby.group.position.x, nearby.group.position.y + 1.3, nearby.group.position.z);
+                                    this.damageAlien(nearby, dmg * 0.55, nPos, 0xf97316, false, stats.critMult, gameCtx);
                                 }
                             }
                         }
@@ -1738,9 +1779,12 @@
 
                 const hitWall = this.map.pointInsideObstacle(f.mesh.position);
                 if (!hitWall) {
+                    const fx = f.mesh.position.x, fy = f.mesh.position.y, fz = f.mesh.position.z;
                     if (gameCtx.waveState === 'INTERMISSION') {
-                        for (const wb of this.map.waveButtons) {
-                            if (f.mesh.position.distanceTo(new THREE.Vector3(wb.x, wb.y + 2.4, wb.z)) < 2.4) {
+                        for (let wbi = 0; wbi < this.map.waveButtons.length; wbi++) {
+                            const wb = this.map.waveButtons[wbi];
+                            const dx = fx - wb.x, dy = fy - (wb.y + 2.4), dz = fz - wb.z;
+                            if (dx * dx + dy * dy + dz * dz < 2.4 * 2.4) {
                                 gameCtx.onWaveButtonHit();
                             }
                         }
@@ -1749,8 +1793,12 @@
                     for (let j = this.enemies.aliens.length - 1; j >= 0; j--) {
                         const a = this.enemies.aliens[j];
                         if (a.dying || f.hitSet.has(a)) continue;
-                        const aCenter = a.group.position.clone().add(new THREE.Vector3(0, 1.35 * a.baseScale, 0));
-                        if (f.mesh.position.distanceTo(aCenter) < a.radius + puffRadius) {
+                        const ap = a.group.position;
+                        const dx = fx - ap.x;
+                        const dy = fy - (ap.y + 1.35 * a.baseScale);
+                        const dz = fz - ap.z;
+                        const hitR = a.radius + puffRadius;
+                        if (dx * dx + dy * dy + dz * dz < hitR * hitR) {
                             f.hitSet.add(a);
                             a.burnTimer = 3.5;
                             const killed = this.damageAlien(a, f.damage, f.mesh.position, 0xff6b2b, false, 1.75, gameCtx);
@@ -1759,9 +1807,13 @@
                     }
                 }
                 if (f.life <= 0 || hitWall) {
-                    this.scene.remove(f.mesh);
-                    f.mesh.geometry.dispose();
-                    f.mesh.material.dispose();
+                    f.mesh.visible = false;
+                    f.hitSet.clear();
+                    if (this._freeFlames.length < this._maxFlames) {
+                        this._freeFlames.push(f);
+                    } else {
+                        this.scene.remove(f.mesh);
+                    }
                     this.flamePuffs.splice(i, 1);
                 }
             }

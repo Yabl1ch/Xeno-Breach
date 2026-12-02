@@ -346,9 +346,9 @@
             group.position.set(x, y, z);
             group.rotation.y = rotY;
 
-            const baseMat = new THREE.MeshStandardMaterial({ color: 0x162b22, metalness: 0.72, roughness: 0.35 });
-            const frameMat = new THREE.MeshStandardMaterial({ color: 0x0b1712, metalness: 0.85, roughness: 0.25 });
-            const trimMat = new THREE.MeshBasicMaterial({ color: bp.color });
+            const baseMat = this._tMat('structBase', () => new THREE.MeshStandardMaterial({ color: 0x162b22, metalness: 0.72, roughness: 0.35 }));
+            const frameMat = this._tMat('structFrame', () => new THREE.MeshStandardMaterial({ color: 0x0b1712, metalness: 0.85, roughness: 0.25 }));
+            const trimMat = this._tMat('structTrim_' + bp.color, () => new THREE.MeshBasicMaterial({ color: bp.color }));
 
             const hpBonus = 1 + (this.wallHpLvl - 1) * 0.22;
             const maxHp = Math.round(bp.hp * hpBonus);
@@ -695,18 +695,19 @@
                 makeLocalBox( bp.width / 2 - 0.48, bp.height / 2, rearZ, 0.95, bp.height, wallT, true, false);
             } else {
                 // Solid Tactical Wall (stackable!)
-                const wallMesh = new THREE.Mesh(new THREE.BoxGeometry(bp.width, bp.height, bp.depth), baseMat);
+                const wallMesh = new THREE.Mesh(this._tGeo(`wall_${bp.width}_${bp.height}_${bp.depth}`, () => new THREE.BoxGeometry(bp.width, bp.height, bp.depth)), baseMat);
                 wallMesh.position.y = bp.height / 2;
                 wallMesh.castShadow = true;
                 wallMesh.receiveShadow = true;
                 wallMesh.userData.isCover = true;
                 wallMesh.userData.craftedStructure = structObj;
 
-                const pillarL = new THREE.Mesh(new THREE.BoxGeometry(0.45, bp.height + 0.1, bp.depth + 0.25), frameMat);
+                const pillarGeo = this._tGeo(`pillar_${bp.height}_${bp.depth}`, () => new THREE.BoxGeometry(0.45, bp.height + 0.1, bp.depth + 0.25));
+                const pillarL = new THREE.Mesh(pillarGeo, frameMat);
                 pillarL.position.set(-bp.width / 2 + 0.22, bp.height / 2, 0);
-                const pillarR = pillarL.clone();
-                pillarR.position.x = bp.width / 2 - 0.22;
-                const trim = new THREE.Mesh(new THREE.BoxGeometry(bp.width + 0.08, 0.16, bp.depth + 0.12), trimMat);
+                const pillarR = new THREE.Mesh(pillarGeo, frameMat);
+                pillarR.position.set(bp.width / 2 - 0.22, bp.height / 2, 0);
+                const trim = new THREE.Mesh(this._tGeo(`wallTrim_${bp.width}_${bp.depth}`, () => new THREE.BoxGeometry(bp.width + 0.08, 0.16, bp.depth + 0.12)), trimMat);
                 trim.position.y = bp.height - 0.18;
 
                 group.add(wallMesh, pillarL, pillarR, trim);
@@ -777,19 +778,26 @@
             if (attId === 'armor_plate' || attId === 'laser_fence') {
                 st.maxHp += (cfg.hpBonus || 0);
                 st.hp += (cfg.hpBonus || 0);
-                if (attId === 'armor_plate') st.baseMat.color.setHex(0x334155);
+                if (attId === 'armor_plate') {
+                    const armMat = this._tMat('structBaseArmored', () => new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.78, roughness: 0.32 }));
+                    st.baseMat = armMat;
+                    for (let mIdx = 0; mIdx < st.coverMeshes.length; mIdx++) {
+                        st.coverMeshes[mIdx].material = armMat;
+                    }
+                }
                 const plate = new THREE.Mesh(
-                    new THREE.BoxGeometry(4.75, attId === 'laser_fence' ? 0.35 : 0.55, 1.05),
-                    new THREE.MeshStandardMaterial({ color: attId === 'laser_fence' ? 0x22d3ee : 0xfacc15, metalness: 0.9, roughness: 0.2 })
+                    this._tGeo('attPlate_' + attId, () => new THREE.BoxGeometry(4.75, attId === 'laser_fence' ? 0.35 : 0.55, 1.05)),
+                    this._tMat('attPlateMat_' + attId, () => new THREE.MeshStandardMaterial({ color: attId === 'laser_fence' ? 0x22d3ee : 0xfacc15, metalness: 0.9, roughness: 0.2 }))
                 );
                 plate.position.y = attId === 'laser_fence' ? st.height + 0.22 : st.height * 0.48;
                 st.group.add(plate);
             }
             if (attId === 'shock_spikes' || attId === 'laser_fence') {
-                const spikeMat = new THREE.MeshBasicMaterial({ color: attId === 'laser_fence' ? 0x22d3ee : 0x38bdf8 });
+                const spikeMat = this._tMat('attSpikeMat_' + attId, () => new THREE.MeshBasicMaterial({ color: attId === 'laser_fence' ? 0x22d3ee : 0x38bdf8 }));
+                const spikeGeo = this._tGeo('attSpikeGeo', () => new THREE.ConeGeometry(0.11, 0.55, 5));
                 for (let sx = -1.8; sx <= 1.8; sx += 0.72) {
                     [-0.52, 0.52].forEach(sz => {
-                        const sp = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.55, 5), spikeMat);
+                        const sp = new THREE.Mesh(spikeGeo, spikeMat);
                         sp.rotation.x = sz < 0 ? -Math.PI / 2 : Math.PI / 2;
                         sp.position.set(sx, 0.95, sz);
                         st.group.add(sp);
@@ -799,8 +807,8 @@
                 const rotated90 = (st.rotIdx % 2 === 1);
                 const w = 4.6, h = 2.0, d = 0.25;
                 const shieldPane = new THREE.Mesh(
-                    new THREE.BoxGeometry(w, h, d),
-                    new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.34 })
+                    this._tGeo('attShieldPane', () => new THREE.BoxGeometry(w, h, d)),
+                    this._tMat('attShieldMat', () => new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.34 }))
                 );
                 shieldPane.position.y = st.height + 1.0;
                 shieldPane.userData.isFriendlyShield = true;
@@ -832,8 +840,8 @@
                     const wz = st.z - lx * sinA + lz * cosA;
                     if (ly > 0.05) {
                         const riser = new THREE.Mesh(
-                            new THREE.CylinderGeometry(0.28, 0.36, ly + 0.15, 8),
-                            new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.8, roughness: 0.3 })
+                            this._tGeo('attRiser_' + ly.toFixed(2), () => new THREE.CylinderGeometry(0.28, 0.36, ly + 0.15, 8)),
+                            this._tMat('attRiserMat', () => new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.8, roughness: 0.3 }))
                         );
                         riser.position.set(lx, st.height + ly * 0.5, lz);
                         st.group.add(riser);
@@ -858,8 +866,8 @@
                 }
             } else if (attId === 'repair_node') {
                 const coil = new THREE.Mesh(
-                    new THREE.TorusGeometry(0.55, 0.08, 6, 16),
-                    new THREE.MeshBasicMaterial({ color: 0x4ade80 })
+                    this._tGeo('attRepairCoil', () => new THREE.TorusGeometry(0.55, 0.08, 6, 16)),
+                    this._tMat('attRepairMat', () => new THREE.MeshBasicMaterial({ color: 0x4ade80 }))
                 );
                 coil.position.set(0, st.height * 0.65, 0);
                 st.group.add(coil);
@@ -872,7 +880,8 @@
 
             if (attacker && (struct.attachments.has('shock_spikes') || struct.attachments.has('laser_fence') || struct.isSpikeTrap)) {
                 attacker.shockTimer = Math.max(attacker.shockTimer, 1.8);
-                const hitPt = attacker.group.position.clone().add(new THREE.Vector3(0, 1.4, 0));
+                if (!this._vTmpTurret) this._vTmpTurret = new THREE.Vector3();
+                const hitPt = this._vTmpTurret.set(attacker.group.position.x, attacker.group.position.y + 1.4, attacker.group.position.z);
                 const spikeDmg = struct.attachments.has('laser_fence') ? 60 : (struct.attachments.has('shock_spikes') ? 42 : 32);
                 if (typeof combatCtx.onDamageAlien === 'function') {
                     combatCtx.onDamageAlien(attacker, spikeDmg, hitPt, 0x38bdf8, false);

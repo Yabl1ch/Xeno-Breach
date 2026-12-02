@@ -45,6 +45,7 @@
     class HudAndShopUI {
         constructor(game) {
             this.game = game;
+            this._hudCache = { slots: [] };
             this.activeShopTab = 'armor';
             this.shopArmorFilter = 'all';
             this.shopWeaponFilter = 'all';
@@ -1508,88 +1509,109 @@
         // =====================================================================
         syncHUD() {
             const g = this.game;
+            const c = this._hudCache || (this._hudCache = { slots: [] });
             const wIdx = g.getActiveWeaponIndex();
             const w = XB.WEAPONS[wIdx];
             const stats = g.combat.getWeaponStats(wIdx, g.weaponLevels[wIdx], g.equippedAttachments[wIdx]);
             const armor = g.getEffectiveArmor();
 
-            this.elWave.textContent = g.wave;
-            this.elEnemies.textContent = g.waveState === 'INTERMISSION' ? 'ПЕРЕРЫВ' : (g.enemies.getAliveCount() + g.enemiesToSpawn.length);
-            this.elCoins.textContent = g.coins;
-            this.elCrystals.textContent = g.crystals;
-            this.elScore.textContent = g.score;
+            const setText = (k, el, val) => {
+                if (c[k] !== val) { c[k] = val; el.textContent = val; }
+            };
+            const setToggle = (k, el, cls, flag) => {
+                const b = Boolean(flag);
+                if (c[k] !== b) { c[k] = b; el.classList.toggle(cls, b); }
+            };
 
-            this.elArmorName.textContent = armor.name;
-            this.elArmorCat.textContent = armor.category;
+            setText('wave', this.elWave, g.wave);
+            const enemiesVal = g.waveState === 'INTERMISSION' ? 'ПЕРЕРЫВ' : (g.enemies.getAliveCount() + g.enemiesToSpawn.length);
+            setText('enemies', this.elEnemies, enemiesVal);
+            setText('coins', this.elCoins, g.coins);
+            setText('crystals', this.elCrystals, g.crystals);
+            setText('score', this.elScore, g.score);
+
+            setText('armorName', this.elArmorName, armor.name);
+            setText('armorCat', this.elArmorCat, armor.category);
 
             const hpPct = Math.max(0, Math.round((g.hp / armor.maxHp) * 100));
             const shPct = Math.max(0, Math.round((g.shield / armor.maxShield) * 100));
             const polyPct = Math.max(0, Math.round((g.combat.polymerEnergy / g.combat.maxPolymerEnergy) * 100));
 
-            this.elHpFill.style.width = `${hpPct}%`;
-            this.elHpText.textContent = `${Math.ceil(g.hp)} / ${armor.maxHp}`;
-            this.elShieldFill.style.width = `${shPct}%`;
-            this.elShieldText.textContent = `${Math.ceil(g.shield)} / ${armor.maxShield}`;
-            this.elPolyFill.style.width = `${polyPct}%`;
-            this.elPolyText.textContent = `${Math.floor(g.combat.polymerEnergy)} / ${g.combat.maxPolymerEnergy}`;
+            if (c.hpPct !== hpPct) { c.hpPct = hpPct; this.elHpFill.style.width = `${hpPct}%`; }
+            setText('hpText', this.elHpText, `${Math.ceil(g.hp)} / ${armor.maxHp}`);
+            if (c.shPct !== shPct) { c.shPct = shPct; this.elShieldFill.style.width = `${shPct}%`; }
+            setText('shText', this.elShieldText, `${Math.ceil(g.shield)} / ${armor.maxShield}`);
+            if (c.polyPct !== polyPct) { c.polyPct = polyPct; this.elPolyFill.style.width = `${polyPct}%`; }
+            setText('polyText', this.elPolyText, `${Math.floor(g.combat.polymerEnergy)} / ${g.combat.maxPolymerEnergy}`);
 
             const wLvl = g.weaponLevels[wIdx];
-            this.elWeaponName.textContent = `${w.name} [УР.${wLvl}]`;
-            this.elWeaponNote.textContent = w.note;
+            setText('wName', this.elWeaponName, `${w.name} [УР.${wLvl}]`);
+            setText('wNote', this.elWeaponNote, w.note);
 
             if (w.usesPolymer) {
-                this.elAmmoCur.textContent = Math.floor(g.combat.polymerEnergy);
-                this.elAmmoMax.textContent = '/ ПОЛИМЕР';
+                setText('ammoCur', this.elAmmoCur, Math.floor(g.combat.polymerEnergy));
+                setText('ammoMax', this.elAmmoMax, '/ ПОЛИМЕР');
             } else {
-                this.elAmmoCur.textContent = g.ammo[wIdx];
-                this.elAmmoMax.textContent = `/ ${stats.maxAmmo}`;
+                setText('ammoCur', this.elAmmoCur, g.ammo[wIdx]);
+                setText('ammoMax', this.elAmmoMax, `/ ${stats.maxAmmo}`);
             }
 
-            this.elBoostCount.textContent = g.boostCharges;
-            this.elBoostChip.classList.toggle('active-boost', g.boostActiveTimer > 0);
-            this.elBoostChip.classList.toggle('empty', g.boostCharges <= 0 && g.boostActiveTimer <= 0);
-            this.elMedkitCount.textContent = g.medkitCount;
-            this.elMedkitChip.classList.toggle('empty', g.medkitCount <= 0);
+            setText('boostCount', this.elBoostCount, g.boostCharges);
+            setToggle('boostActive', this.elBoostChip, 'active-boost', g.boostActiveTimer > 0);
+            setToggle('boostEmpty', this.elBoostChip, 'empty', g.boostCharges <= 0 && g.boostActiveTimer <= 0);
+            setText('medkitCount', this.elMedkitCount, g.medkitCount);
+            setToggle('medkitEmpty', this.elMedkitChip, 'empty', g.medkitCount <= 0);
 
             if (this.elIntermissionBanner) {
-                this.elIntermissionBanner.classList.toggle('show', g.waveState === 'INTERMISSION');
-                if (g.waveState === 'INTERMISSION') {
-                    if (g.autoNextWave) {
-                        const leftSec = Math.max(0.1, g.autoWaveTimer || 0.1).toFixed(1);
-                        this.elIntermissionBanner.textContent = `ПЕРЕРЫВ • АВТОСТАРТ ВОЛНЫ ${g.wave + 1} ЧЕРЕЗ ${leftSec}С • [B] МАГАЗИН • [ESC] НАСТРОЙКИ`;
-                    } else {
-                        this.elIntermissionBanner.textContent = `ПЕРЕРЫВ • [B] МАГАЗИН • ВЫСТРЕЛИТЕ В ЗОЛОТОЙ МАЯК В НЕБЕ ДЛЯ ВОЛНЫ ${g.wave + 1}`;
-                    }
+                const isInter = g.waveState === 'INTERMISSION';
+                setToggle('interShow', this.elIntermissionBanner, 'show', isInter);
+                if (isInter) {
+                    const bannerTxt = g.autoNextWave
+                        ? `ПЕРЕРЫВ • АВТОСТАРТ ВОЛНЫ ${g.wave + 1} ЧЕРЕЗ ${Math.max(0.1, g.autoWaveTimer || 0.1).toFixed(1)}С • [B] МАГАЗИН • [ESC] НАСТРОЙКИ`
+                        : `ПЕРЕРЫВ • [B] МАГАЗИН • ВЫСТРЕЛИТЕ В ЗОЛОТОЙ МАЯК В НЕБЕ ДЛЯ ВОЛНЫ ${g.wave + 1}`;
+                    setText('interTxt', this.elIntermissionBanner, bannerTxt);
                 }
             }
 
             if (this.elBuildBar) {
-                this.elBuildBar.classList.toggle('show', Boolean(g.building && g.building.buildMode));
+                setToggle('buildShow', this.elBuildBar, 'show', g.building && g.building.buildMode);
             }
             if (this.elWallAttachPrompt && g.building) {
                 const st = g.building.hoveredStructure;
-                const att = XB.WALL_ATTACHMENTS.find(a => a.id === g.building.selectedAttachmentId);
-                this.elWallAttachPrompt.classList.toggle('show', Boolean(st));
-                if (st && att) {
-                    this.elWallAttachPrompt.textContent = `Укрепление (${Math.round(st.hp)}/${st.maxHp} ОЗ) • [U] Обвес: ${att.name} (${att.applyCoins} МОН)`;
+                setToggle('wallShow', this.elWallAttachPrompt, 'show', st);
+                if (st) {
+                    const att = XB.WALL_ATTACHMENTS.find(a => a.id === g.building.selectedAttachmentId);
+                    if (att) {
+                        setText('wallTxt', this.elWallAttachPrompt, `Укрепление (${Math.round(st.hp)}/${st.maxHp} ОЗ) • [U] Обвес: ${att.name} (${att.applyCoins} МОН)`);
+                    }
                 }
             }
 
-            const nextArmor = XB.ARMORS.find((ar, idx) => !g.unlockedArmors.has(idx));
-            this.btnShopHud.classList.toggle('shop-ready', Boolean(nextArmor && g.crystals >= nextArmor.costCrystals));
+            if (c.crystalsSnap !== g.crystals || c.armorUnlockedLen !== g.unlockedArmors.size) {
+                c.crystalsSnap = g.crystals;
+                c.armorUnlockedLen = g.unlockedArmors.size;
+                const nextArmor = XB.ARMORS.find((ar, idx) => !g.unlockedArmors.has(idx));
+                setToggle('shopReady', this.btnShopHud, 'shop-ready', nextArmor && g.crystals >= nextArmor.costCrystals);
+            }
 
-            this.gloveSlotEls.forEach((slot, sIdx) => {
+            for (let sIdx = 0; sIdx < this.gloveSlotEls.length; sIdx++) {
+                const slot = this.gloveSlotEls[sIdx];
+                const sc = c.slots[sIdx] || (c.slots[sIdx] = {});
                 const pIdx = g.combat.equippedGloveSlots[sIdx];
                 const cd = g.combat.gloveCooldowns[pIdx] || 0;
-                slot.btn.classList.toggle('active', sIdx === g.combat.activeSlotIndex);
-                slot.btn.classList.toggle('cooling', cd > 0);
-                if (cd > 0) {
-                    slot.cdEl.style.display = 'flex';
-                    slot.cdEl.textContent = cd.toFixed(1);
-                } else {
+                const isAct = (sIdx === g.combat.activeSlotIndex);
+                const isCooling = (cd > 0);
+                if (sc.act !== isAct) { sc.act = isAct; slot.btn.classList.toggle('active', isAct); }
+                if (sc.cool !== isCooling) { sc.cool = isCooling; slot.btn.classList.toggle('cooling', isCooling); }
+                if (isCooling) {
+                    if (sc.disp !== 'flex') { sc.disp = 'flex'; slot.cdEl.style.display = 'flex'; }
+                    const cdTxt = cd.toFixed(1);
+                    if (sc.cdTxt !== cdTxt) { sc.cdTxt = cdTxt; slot.cdEl.textContent = cdTxt; }
+                } else if (sc.disp !== 'none') {
+                    sc.disp = 'none';
                     slot.cdEl.style.display = 'none';
                 }
-            });
+            }
         }
 
         renderRadar() {

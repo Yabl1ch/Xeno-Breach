@@ -1059,10 +1059,7 @@
             ring.rotation.x = Math.PI / 2;
             ring.position.y = 0.52;
 
-            const light = new THREE.PointLight(0x4ade80, 1.8, 18);
-            light.position.set(0, 3.2, 0);
-
-            g.add(base, pedestal, screen, holo, ring, light);
+            g.add(base, pedestal, screen, holo, ring);
             this.scene.add(g);
 
             this.boxes.push({
@@ -1078,27 +1075,39 @@
         _createBarrel(x, z, kind) {
             const color = kind === 'cryo' ? 0x38bdf8 : 0xef4444;
             const stripeColor = kind === 'cryo' ? 0xe0f2fe : 0xfacc15;
+            if (!this._barrelCache) {
+                this._barrelCache = {
+                    bodyGeo: new THREE.CylinderGeometry(0.68, 0.72, 1.65, 12),
+                    stripeGeo: new THREE.CylinderGeometry(0.73, 0.73, 0.32, 12),
+                    rimGeo: new THREE.TorusGeometry(0.68, 0.055, 6, 14),
+                    capGeo: new THREE.CylinderGeometry(0.16, 0.16, 0.14, 8),
+                    rimMat: new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.35, metalness: 0.85 }),
+                    mats: new Map()
+                };
+            }
+            const bc = this._barrelCache;
+            const getBMat = (key, factory) => {
+                let m = bc.mats.get(key);
+                if (!m) { m = factory(); bc.mats.set(key, m); }
+                return m;
+            };
             const group = new THREE.Group();
             group.position.set(x, 0, z);
 
             const body = new THREE.Mesh(
-                new THREE.CylinderGeometry(0.68, 0.72, 1.65, 12),
-                new THREE.MeshStandardMaterial({ color, roughness: 0.35, metalness: 0.6 })
+                bc.bodyGeo,
+                getBMat('b_' + kind, () => new THREE.MeshStandardMaterial({ color, roughness: 0.35, metalness: 0.6 }))
             );
             body.position.y = 0.825;
             body.castShadow = true;
-            const stripe = new THREE.Mesh(new THREE.CylinderGeometry(0.73, 0.73, 0.32, 12), new THREE.MeshBasicMaterial({ color: stripeColor }));
+            const stripe = new THREE.Mesh(bc.stripeGeo, getBMat('s_' + kind, () => new THREE.MeshBasicMaterial({ color: stripeColor })));
             stripe.position.y = 0.85;
-            const topRim = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.055, 6, 14), darkMatPlaceholder());
+            const topRim = new THREE.Mesh(bc.rimGeo, bc.rimMat);
             topRim.rotation.x = Math.PI / 2;
             topRim.position.y = 1.65;
-            const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.14, 8), new THREE.MeshBasicMaterial({ color: stripeColor }));
+            const cap = new THREE.Mesh(bc.capGeo, getBMat('s_' + kind, () => new THREE.MeshBasicMaterial({ color: stripeColor })));
             cap.position.set(0.32, 1.7, 0);
             group.add(body, stripe, topRim, cap);
-
-            function darkMatPlaceholder() {
-                return new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.35, metalness: 0.85 });
-            }
 
             const barrelObj = { x, z, kind, group, hp: 35, alive: true };
             group.traverse(c => {
@@ -1596,7 +1605,8 @@
         pointInsideObstacle(p, opts = {}) {
             const { includeShieldScreens = false } = opts;
             const checkBoxes = (list) => {
-                for (const b of list) {
+                for (let i = 0; i < list.length; i++) {
+                    const b = list[i];
                     if (b.playerOnly || b.playerPassable || b.isTurretBox) continue;
                     if (b.isShieldScreen && !includeShieldScreens) continue;
                     if (p.x >= b.minX && p.x <= b.maxX &&
@@ -1607,18 +1617,33 @@
                 }
                 return false;
             };
-            if (checkBoxes(this.boxes) || checkBoxes(this.dynamicBoxes)) return true;
-
-            const allRamps = this.dynamicRamps.length > 0 ? this.ramps.concat(this.dynamicRamps) : this.ramps;
-            for (const r of allRamps) {
-                if (p.x >= r.minX && p.x <= r.maxX && p.z >= r.minZ && p.z <= r.maxZ) {
-                    const t = r.axis === 'z'
-                        ? (p.z - r.minZ) / (r.maxZ - r.minZ)
-                        : (p.x - r.minX) / (r.maxX - r.minX);
-                    const surfaceY = r.yAtMin + (r.yAtMax - r.yAtMin) * Math.max(0, Math.min(1, t));
-                    if (p.y <= surfaceY && p.y >= (r.yBase || 0)) return true;
-                }
+            if (this._boxGridBuilt) {
+                const dim = this._segGridDim;
+                const cell = this._segGridCell;
+                const half = this._segGridHalf;
+                const gx = Math.max(0, Math.min(dim - 1, Math.floor((p.x + half) / cell)));
+                const gz = Math.max(0, Math.min(dim - 1, Math.floor((p.z + half) / cell)));
+                if (checkBoxes(this._boxGrid[gz * dim + gx])) return true;
+            } else if (checkBoxes(this.boxes)) {
+                return true;
             }
+            if (this.dynamicBoxes.length > 0 && checkBoxes(this.dynamicBoxes)) return true;
+
+            const checkRamps = (list) => {
+                for (let i = 0; i < list.length; i++) {
+                    const r = list[i];
+                    if (p.x >= r.minX && p.x <= r.maxX && p.z >= r.minZ && p.z <= r.maxZ) {
+                        const t = r.axis === 'z'
+                            ? (p.z - r.minZ) / (r.maxZ - r.minZ)
+                            : (p.x - r.minX) / (r.maxX - r.minX);
+                        const surfaceY = r.yAtMin + (r.yAtMax - r.yAtMin) * Math.max(0, Math.min(1, t));
+                        if (p.y <= surfaceY && p.y >= (r.yBase || 0)) return true;
+                    }
+                }
+                return false;
+            };
+            if (checkRamps(this.ramps)) return true;
+            if (this.dynamicRamps.length > 0 && checkRamps(this.dynamicRamps)) return true;
             return false;
         }
 

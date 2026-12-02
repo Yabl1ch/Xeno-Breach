@@ -2055,7 +2055,11 @@
             this.enemies.update(dt, this.player.pos, this.player.vel, ctx);
             this.combat.update(dt, ctx);
 
-            this.ui.elTerminalPrompt.classList.toggle('show', this._isNearArmoryTerminal());
+            const nearTerm = this._isNearArmoryTerminal();
+            if (nearTerm !== this._nearTermShown) {
+                this._nearTermShown = nearTerm;
+                this.ui.elTerminalPrompt.classList.toggle('show', nearTerm);
+            }
 
             // 9. HUD timers (throttled HUD sync & radar for smooth 60+ FPS)
             if (this.hitmarkerTimer > 0) { this.hitmarkerTimer -= rawDt; if (this.hitmarkerTimer <= 0) this.ui.hitmarker.classList.remove('show'); }

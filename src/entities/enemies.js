@@ -21,11 +21,13 @@
 
             this._geoCache = new Map();
             this._matCache = new Map();
+            this._freeBulletRecs = [];
             this._vToP = new THREE.Vector3();
             this._vMove = new THREE.Vector3();
             this._vTmp = new THREE.Vector3();
             this._vOrigin = new THREE.Vector3();
             this._vTarget = new THREE.Vector3();
+            this._vBulletDir = new THREE.Vector3();
             this._vTurret = new THREE.Vector3();
             this._vFlow = new THREE.Vector3();
             this._yAxis = new THREE.Vector3(0, 1, 0);
@@ -92,6 +94,10 @@
             } else if (b.mesh) {
                 this.scene.remove(b.mesh);
             }
+            b.mesh = null;
+            if (b._pooledRec && this._freeBulletRecs.length < 128) {
+                this._freeBulletRecs.push(b);
+            }
         }
 
         getAliveCount() {
@@ -118,15 +124,24 @@
             const hipPivot = new THREE.Group();
             group.add(hipPivot);
 
-            const skinMat = new THREE.MeshStandardMaterial({
-                color: base.bodyColor,
-                roughness: 0.34,
-                metalness: 0.58,
-                emissive: base.bodyColor,
-                emissiveIntensity: 0.16,
-                transparent: Boolean(base.isCloaker),
-                opacity: 1.0
-            });
+            const isCloakerSkin = Boolean(base.isCloaker);
+            const skinMat = isCloakerSkin
+                ? new THREE.MeshStandardMaterial({
+                    color: base.bodyColor,
+                    roughness: 0.34,
+                    metalness: 0.58,
+                    emissive: base.bodyColor,
+                    emissiveIntensity: 0.16,
+                    transparent: true,
+                    opacity: 1.0
+                })
+                : this._getMat(`skin_${base.bodyColor}_${base.bodyColor}_0.15`, () => new THREE.MeshStandardMaterial({
+                    color: base.bodyColor,
+                    roughness: 0.34,
+                    metalness: 0.58,
+                    emissive: base.bodyColor,
+                    emissiveIntensity: 0.15
+                }));
             const armorMat = this._getMat('armor_' + base.armorColor, () => new THREE.MeshStandardMaterial({
                 color: base.armorColor,
                 roughness: 0.30,
@@ -809,14 +824,32 @@
                 _revealTimer: 0
             };
 
+            if (gravRing) gravRing.userData.noHitbox = true;
+            if (medicHalo) medicHalo.userData.noHitbox = true;
+            if (shieldAuraRing) shieldAuraRing.userData.noHitbox = true;
+            for (let tIdx = 0; tIdx < thrusterGlows.length; tIdx++) thrusterGlows[tIdx].userData.noHitbox = true;
+            coreFrame.userData.noHitbox = true;
+            iceShell.userData.noHitbox = true;
+            if (bossRing) bossRing.userData.noHitbox = true;
+            if (bossOuterRing) bossOuterRing.userData.noHitbox = true;
+
+            const skinMeshes = [];
+            const hitMeshes = [];
             group.traverse(child => {
                 if (child.isMesh) {
                     child.userData.alien = alienObj;
+                    if (child.material === skinMat) skinMeshes.push(child);
+                    if (!child.userData.noHitbox) hitMeshes.push(child);
                     if (!child.userData.isEnemyShield && !child.userData.hitPart) {
                         child.userData.hitPart = 'body';
                     }
                 }
             });
+            alienObj.isCloakerSkin = isCloakerSkin;
+            alienObj.skinMeshes = skinMeshes;
+            alienObj.hitMeshes = hitMeshes;
+            alienObj._emHex = base.bodyColor;
+            alienObj._emInt = 0.15;
 
             this.scene.add(group);
             this.aliens.push(alienObj);
@@ -824,8 +857,31 @@
         }
 
         _setAlienEmissive(a, hex, intensity) {
-            a.skinMat.emissive.setHex(hex);
-            a.skinMat.emissiveIntensity = intensity;
+            if (a._emHex === hex && Math.abs((a._emInt || 0) - intensity) < 0.02) return;
+            a._emHex = hex;
+            a._emInt = intensity;
+            if (a.isCloakerSkin) {
+                if (a.skinMat.emissive && a.skinMat.emissive.setHex) a.skinMat.emissive.setHex(hex);
+                a.skinMat.emissiveIntensity = intensity;
+                return;
+            }
+            const qInt = Math.round(intensity * 10) / 10;
+            const key = `skin_${a.cfg.bodyColor}_${hex}_${qInt}`;
+            const mat = this._getMat(key, () => new THREE.MeshStandardMaterial({
+                color: a.cfg.bodyColor,
+                roughness: 0.34,
+                metalness: 0.58,
+                emissive: hex,
+                emissiveIntensity: qInt
+            }));
+            if (a.skinMat !== mat) {
+                a.skinMat = mat;
+                if (a.skinMeshes) {
+                    for (let i = 0; i < a.skinMeshes.length; i++) {
+                        a.skinMeshes[i].material = mat;
+                    }
+                }
+            }
         }
 
         update(rawDt, playerPos, playerVel, combatCtx) {
@@ -1923,7 +1979,7 @@
             const poolKey = `${radius}_${color}`;
 
             for (let v = 0; v < volleyCount; v++) {
-                const dir = baseDir.clone();
+                const dir = this._vBulletDir.copy(baseDir);
                 if (volleyCount > 1) {
                     const spread = (v - (volleyCount - 1) / 2) * (isRocket ? 0.08 : 0.12);
                     dir.applyAxisAngle(this._yAxis, spread);
@@ -1937,26 +1993,29 @@
                 const mesh = this._acquireBulletMesh(radius, color, poolKey);
                 mesh.position.copy(origin);
 
-                this.enemyBullets.push({
-                    mesh,
-                    _pooledMesh: true,
-                    _poolKey: poolKey,
-                    vel: dir.multiplyScalar(speed),
-                    gravity: 0,
-                    isGrenade: false,
-                    isPyro,
-                    isAcid,
-                    isRocket,
-                    empSlowTurret: isEmp ? 2.2 : 0,
-                    empDrain: isEmp ? 5 : 0,
-                    gravityPull: isGravity ? 10.5 : 0,
-                    cryoSlow: isCryo ? 1.35 : 0,
-                    turretMult,
-                    damage: isRocket ? Math.round(alien.damage * 0.65) : alien.damage,
-                    life: isMG || isLaser ? 3.2 : 4.5,
-                    color,
-                    reflected: false
-                });
+                let rec = this._freeBulletRecs.length > 0 ? this._freeBulletRecs.pop() : null;
+                if (!rec) {
+                    rec = { _pooledRec: true, vel: new THREE.Vector3() };
+                }
+                rec.mesh = mesh;
+                rec._pooledMesh = true;
+                rec._poolKey = poolKey;
+                rec.vel.copy(dir).multiplyScalar(speed);
+                rec.gravity = 0;
+                rec.isGrenade = false;
+                rec.isPyro = isPyro;
+                rec.isAcid = isAcid;
+                rec.isRocket = isRocket;
+                rec.empSlowTurret = isEmp ? 2.2 : 0;
+                rec.empDrain = isEmp ? 5 : 0;
+                rec.gravityPull = isGravity ? 10.5 : 0;
+                rec.cryoSlow = isCryo ? 1.35 : 0;
+                rec.turretMult = turretMult;
+                rec.damage = isRocket ? Math.round(alien.damage * 0.65) : alien.damage;
+                rec.life = isMG || isLaser ? 3.2 : 4.5;
+                rec.color = color;
+                rec.reflected = false;
+                this.enemyBullets.push(rec);
             }
         }
     }
