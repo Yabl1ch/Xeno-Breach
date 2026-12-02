@@ -894,17 +894,22 @@
             if (turret.hpFill && turret.maxHp > 0) {
                 const ratio = Math.max(0.02, turret.hp / turret.maxHp);
                 turret.hpFill.scale.set(ratio, 1, 1);
-                turret.hpFill.material.color.setHex(ratio < 0.4 ? 0xf43f5e : (turret.isGatling ? 0xf97316 : 0x4ade80));
+                const matKey = ratio < 0.4 ? 'hpLow' : (turret.isGatling ? 'hpGat' : 'hpPoly');
+                const matHex = ratio < 0.4 ? 0xf43f5e : (turret.isGatling ? 0xf97316 : 0x4ade80);
+                turret.hpFill.material = this._tMat(matKey, () => new THREE.MeshBasicMaterial({ color: matHex }));
             }
             if (combatCtx && combatCtx.spawnParticles) {
-                combatCtx.spawnParticles(new THREE.Vector3(turret.x, turret.y + 1.25, turret.z), 0xfacc15, 4, 5);
+                if (!this._vTmpTurret) this._vTmpTurret = new THREE.Vector3();
+                combatCtx.spawnParticles(this._vTmpTurret.set(turret.x, turret.y + 1.25, turret.z), 0xfacc15, 3, 5);
             }
             if (turret.hp <= 0) {
+                if (!this._vTmpTurret) this._vTmpTurret = new THREE.Vector3();
+                this._vTmpTurret.set(turret.x, turret.y + 1.0, turret.z);
                 if (combatCtx && combatCtx.spawnParticles) {
-                    combatCtx.spawnParticles(new THREE.Vector3(turret.x, turret.y + 1.1, turret.z), turret.color, 18, 10);
+                    combatCtx.spawnParticles(this._vTmpTurret, turret.color, 14, 10);
                 }
                 if (combatCtx && combatCtx.spawnShockwave) {
-                    combatCtx.spawnShockwave(new THREE.Vector3(turret.x, turret.y + 1.0, turret.z), 4.5, turret.color, 0.3);
+                    combatCtx.spawnShockwave(this._vTmpTurret, 4.5, turret.color, 0.3);
                 }
                 this.sound.playExplosion();
                 if (turret.box) {
@@ -995,18 +1000,24 @@
             }));
             const glowMat = this._tMat('glow_' + accentHex, () => new THREE.MeshBasicMaterial({ color: accentHex }));
 
-            // Heavy tripod legs + stabilizer feet + armored collar
-            const legGeo = this._tGeo('tLeg', () => new THREE.BoxGeometry(0.14, 0.95, 0.18));
-            const padGeo = this._tGeo('tPad', () => new THREE.BoxGeometry(0.28, 0.08, 0.28));
-            for (let k = 0; k < 3; k++) {
-                const ang = (k / 3) * Math.PI * 2;
-                const leg = new THREE.Mesh(legGeo, steelMat);
-                leg.position.set(Math.cos(ang) * 0.44, 0.42, Math.sin(ang) * 0.44);
-                leg.rotation.z = Math.cos(ang) * 0.42;
-                leg.rotation.x = -Math.sin(ang) * 0.42;
-                const pad = new THREE.Mesh(padGeo, bodyMat);
-                pad.position.set(Math.cos(ang) * 0.62, 0.04, Math.sin(ang) * 0.62);
-                group.add(leg, pad);
+            if (!isMini) {
+                // Heavy tripod legs + stabilizer feet for ground-deployed turrets
+                const legGeo = this._tGeo('tLeg', () => new THREE.BoxGeometry(0.14, 0.95, 0.18));
+                const padGeo = this._tGeo('tPad', () => new THREE.BoxGeometry(0.28, 0.08, 0.28));
+                for (let k = 0; k < 3; k++) {
+                    const ang = (k / 3) * Math.PI * 2;
+                    const leg = new THREE.Mesh(legGeo, steelMat);
+                    leg.position.set(Math.cos(ang) * 0.44, 0.42, Math.sin(ang) * 0.44);
+                    leg.rotation.z = Math.cos(ang) * 0.42;
+                    leg.rotation.x = -Math.sin(ang) * 0.42;
+                    const pad = new THREE.Mesh(padGeo, bodyMat);
+                    pad.position.set(Math.cos(ang) * 0.62, 0.04, Math.sin(ang) * 0.62);
+                    group.add(leg, pad);
+                }
+            } else {
+                const flange = new THREE.Mesh(this._tGeo('tWallFlange', () => new THREE.CylinderGeometry(0.46, 0.56, 0.22, 10)), bodyMat);
+                flange.position.y = 0.14;
+                group.add(flange);
             }
 
             const pedestal = new THREE.Mesh(this._tGeo('tPed', () => new THREE.CylinderGeometry(0.32, 0.42, 0.55, 10)), steelMat);
@@ -1041,20 +1052,15 @@
 
                 barrelCluster = new THREE.Group();
                 barrelCluster.position.set(0, 0, 0.85);
-                const bGeo = this._tGeo('tGatBarrel', () => {
-                    const g = new THREE.CylinderGeometry(0.024, 0.024, 0.95, 6);
+                const rotorCoreGeo = this._tGeo('tGatRotor', () => {
+                    const g = new THREE.CylinderGeometry(0.105, 0.105, 0.94, 6);
                     g.rotateX(Math.PI / 2);
                     return g;
                 });
-                for (let i = 0; i < 6; i++) {
-                    const ang = (i / 6) * Math.PI * 2;
-                    const bar = new THREE.Mesh(bGeo, steelMat);
-                    bar.position.set(Math.cos(ang) * 0.09, Math.sin(ang) * 0.09, 0);
-                    barrelCluster.add(bar);
-                }
-                const tipRing = new THREE.Mesh(this._tGeo('tGatRing', () => new THREE.TorusGeometry(0.11, 0.02, 6, 14)), glowMat);
-                tipRing.position.z = 0.42;
-                barrelCluster.add(tipRing);
+                const barrelCore = new THREE.Mesh(rotorCoreGeo, steelMat);
+                const tipRing = new THREE.Mesh(this._tGeo('tGatRing', () => new THREE.TorusGeometry(0.115, 0.025, 6, 12)), glowMat);
+                tipRing.position.z = 0.40;
+                barrelCluster.add(barrelCore, tipRing);
                 headPivot.add(barrelCluster);
             } else {
                 // Twin-barrel Polymer Plasma Sentry
@@ -1088,7 +1094,7 @@
             hpBg.position.set(0, 2.05, 0);
             const hpFill = new THREE.Mesh(
                 this._tGeo('tHpFill', () => new THREE.BoxGeometry(1.08, 0.08, 0.1)),
-                new THREE.MeshBasicMaterial({ color: accentHex })
+                this._tMat('tHpInit_' + accentHex, () => new THREE.MeshBasicMaterial({ color: accentHex }))
             );
             hpFill.position.set(0, 2.05, 0);
             group.add(hpBg, hpFill);
@@ -1130,7 +1136,9 @@
                 maxHp: baseHp,
                 life: permanent ? Infinity : duration,
                 maxLife: permanent ? Infinity : duration,
-                fireTimer: 0.15,
+                fireTimer: Math.random() * 0.15,
+                _scanTimer: Math.random() * 0.25,
+                _fxFlip: 0,
                 fireInterval,
                 damage: dmg,
                 range,
@@ -1217,25 +1225,58 @@
                     continue;
                 }
 
-                // Acquire nearest visible live alien (throttled LOS scan for late-wave FPS)
+                // Acquire nearest visible live alien (staggered closest-first pruning for multi-turret FPS)
                 t._scanTimer = (t._scanTimer || 0) - dt;
                 let target = t._cachedTarget && !t._cachedTarget.dying && t._cachedTarget.hp > 0 ? t._cachedTarget : null;
+                if (target) {
+                    const cp = target.group.position;
+                    const rangeSq = t.range * t.range;
+                    const curDSq = (cp.x - headOrigin.x) ** 2 + (cp.y + 1.35 * target.baseScale - headOrigin.y) ** 2 + (cp.z - headOrigin.z) ** 2;
+                    if (curDSq > rangeSq) target = null;
+                }
                 if (!target || t._scanTimer <= 0) {
-                    t._scanTimer = 0.14;
+                    t._scanTimer = 0.24 + Math.random() * 0.10;
                     target = null;
-                    let bestDistSq = t.range * t.range;
+                    const maxRangeSq = t.range * t.range;
                     const aliens = this.enemies.aliens;
+                    let c1 = null, c2 = null, c3 = null;
+                    let d1 = maxRangeSq, d2 = maxRangeSq, d3 = maxRangeSq;
                     for (let ai = 0; ai < aliens.length; ai++) {
                         const a = aliens[ai];
                         if (a.dying || a.hp <= 0) continue;
                         const ap = a.group.position;
-                        const ay = ap.y + 1.35 * a.baseScale;
                         const dx = ap.x - headOrigin.x;
-                        const dy = ay - headOrigin.y;
+                        const dy = ap.y + 1.35 * a.baseScale - headOrigin.y;
                         const dz = ap.z - headOrigin.z;
                         const dSq = dx * dx + dy * dy + dz * dz;
-                        if (dSq < bestDistSq) {
-                            if (this.map.hasLineOfSight(headOrigin.x, headOrigin.y, headOrigin.z, ap.x, ay, ap.z)) {
+                        if (dSq < d1) {
+                            d3 = d2; c3 = c2; d2 = d1; c2 = c1; d1 = dSq; c1 = a;
+                        } else if (dSq < d2) {
+                            d3 = d2; c3 = c2; d2 = dSq; c2 = a;
+                        } else if (dSq < d3) {
+                            d3 = dSq; c3 = a;
+                        }
+                    }
+                    const checkLOS = (cand) => {
+                        if (!cand) return false;
+                        const ap = cand.group.position;
+                        return this.map.hasLineOfSight(headOrigin.x, headOrigin.y, headOrigin.z, ap.x, ap.y + 1.35 * cand.baseScale, ap.z);
+                    };
+                    if (checkLOS(c1)) target = c1;
+                    else if (checkLOS(c2)) target = c2;
+                    else if (checkLOS(c3)) target = c3;
+                    else if (c3) {
+                        let bestDistSq = maxRangeSq;
+                        for (let ai = 0; ai < aliens.length; ai++) {
+                            const a = aliens[ai];
+                            if (a.dying || a.hp <= 0 || a === c1 || a === c2 || a === c3) continue;
+                            const ap = a.group.position;
+                            const ay = ap.y + 1.35 * a.baseScale;
+                            const dx = ap.x - headOrigin.x;
+                            const dy = ay - headOrigin.y;
+                            const dz = ap.z - headOrigin.z;
+                            const dSq = dx * dx + dy * dy + dz * dz;
+                            if (dSq < bestDistSq && this.map.hasLineOfSight(headOrigin.x, headOrigin.y, headOrigin.z, ap.x, ay, ap.z)) {
                                 bestDistSq = dSq;
                                 target = a;
                             }
@@ -1278,14 +1319,16 @@
                         const canPullTurretAggro = (target._turretIgnoreTimer || 0) <= 0 && distAlienToPlayer > 28;
                         if (t.isMortar) {
                             combat._spawnShockwave(aCenter, 6.5, t.color, 0.34);
-                            combat._spawnParticles(aCenter, t.color, 14, 10);
+                            combat._spawnParticles(aCenter, t.color, 10, 10);
                             combat._spawnTracer(muzzleWorld, aCenter, t.color, 0.12);
+                            if (!this._vSplashPt) this._vSplashPt = new THREE.Vector3();
                             for (let bi = this.enemies.aliens.length - 1; bi >= 0; bi--) {
                                 const splashA = this.enemies.aliens[bi];
                                 if (splashA.dying) continue;
                                 const sp = splashA.group.position;
                                 if (Math.hypot(sp.x - aCenter.x, sp.z - aCenter.z) <= 6.5 + splashA.radius) {
-                                    combat.damageAlien(splashA, turretShotDmg, sp.clone().add(new THREE.Vector3(0, 1.3, 0)), t.color, false, 1.75, gameCtx);
+                                    this._vSplashPt.set(sp.x, sp.y + 1.3, sp.z);
+                                    combat.damageAlien(splashA, turretShotDmg, this._vSplashPt, t.color, false, 1.75, gameCtx);
                                 }
                             }
                         } else if (t.isTesla) {
@@ -1293,23 +1336,28 @@
                             target.shockTimer = Math.max(target.shockTimer, 1.35);
                             if (canPullTurretAggro && (!target.aggroTurret || target.aggroTurret.hp <= 0)) target.aggroTurret = t;
                             combat.damageAlien(target, turretShotDmg, aCenter, t.color, false, 1.75, gameCtx);
-                            let prevChain = aCenter;
+                            if (!this._vChainPrev) this._vChainPrev = new THREE.Vector3();
+                            if (!this._vChainNext) this._vChainNext = new THREE.Vector3();
+                            this._vChainPrev.copy(aCenter);
                             let chains = 0;
                             for (let ci = this.enemies.aliens.length - 1; ci >= 0 && chains < 2; ci--) {
                                 const ca = this.enemies.aliens[ci];
                                 if (ca === target || ca.dying) continue;
                                 const cp = ca.group.position;
-                                if (Math.hypot(cp.x - prevChain.x, cp.z - prevChain.z) <= 13.0) {
-                                    const cCenter = cp.clone().add(new THREE.Vector3(0, 1.3 * ca.baseScale, 0));
-                                    combat._spawnTracer(prevChain, cCenter, t.color, 0.065);
+                                if (Math.hypot(cp.x - this._vChainPrev.x, cp.z - this._vChainPrev.z) <= 13.0) {
+                                    this._vChainNext.set(cp.x, cp.y + 1.3 * ca.baseScale, cp.z);
+                                    combat._spawnTracer(this._vChainPrev, this._vChainNext, t.color, 0.065);
                                     ca.shockTimer = Math.max(ca.shockTimer, 1.0);
-                                    combat.damageAlien(ca, Math.round(turretShotDmg * 0.78), cCenter, t.color, false, 1.75, gameCtx);
-                                    prevChain = cCenter;
+                                    combat.damageAlien(ca, Math.round(turretShotDmg * 0.78), this._vChainNext, t.color, false, 1.75, gameCtx);
+                                    this._vChainPrev.copy(this._vChainNext);
                                     chains++;
                                 }
                             }
                         } else {
-                            combat._spawnTracer(muzzleWorld, aCenter, t.color, t.isGatling ? 0.045 : 0.075);
+                            t._fxFlip = (t._fxFlip || 0) ^ 1;
+                            if (this.turrets.length <= 10 || t._fxFlip === 0) {
+                                combat._spawnTracer(muzzleWorld, aCenter, t.color, t.isGatling ? 0.045 : 0.075);
+                            }
                             if (!t.isGatling || t.isShock) {
                                 target.shockTimer = Math.max(target.shockTimer, t.isShock ? 0.85 : 0.45);
                             }

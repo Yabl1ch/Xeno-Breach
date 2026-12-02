@@ -137,9 +137,12 @@
                 powerPreference: 'high-performance'
             });
             this.renderer.setSize(global.innerWidth, global.innerHeight);
-            this.renderer.setPixelRatio(Math.min(global.devicePixelRatio || 1, 1.5));
+            this.renderer.setPixelRatio(Math.min(global.devicePixelRatio || 1, 1.25));
             this.renderer.shadowMap.enabled = true;
             this.renderer.shadowMap.type = THREE.PCFShadowMap;
+            this.renderer.shadowMap.autoUpdate = false;
+            this.renderer.shadowMap.needsUpdate = true;
+            this._shadowFrame = 0;
             if (typeof THREE.sRGBEncoding !== 'undefined') {
                 this.renderer.outputEncoding = THREE.sRGBEncoding;
             }
@@ -2101,6 +2104,8 @@
             requestAnimationFrame(() => this.renderLoop());
             const dt = Math.min(this.clock.getDelta(), 0.05);
             this.update(dt);
+            this._shadowFrame = (this._shadowFrame + 1) % 3;
+            if (this._shadowFrame === 0) this.renderer.shadowMap.needsUpdate = true;
             this.renderer.render(this.scene, this.camera);
         }
     }

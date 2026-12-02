@@ -1160,7 +1160,11 @@
             alien.hitFlash = 0.12;
             alien.flinchTimer = 0.16;
             alien._revealTimer = 2.2;
-            this._spawnParticles(hitPoint, fxColor, isHeadshot ? 9 : 5, 6);
+            const activeP = this.particles.length;
+            if (activeP < 56 || isHeadshot) {
+                const pCount = activeP >= 32 ? (isHeadshot ? 3 : 2) : (isHeadshot ? 8 : 4);
+                this._spawnParticles(hitPoint, fxColor, pCount, 6);
+            }
 
             if (alien.hp <= 0) {
                 alien.dying = true;
@@ -1176,8 +1180,10 @@
                 }
 
                 if (alien.freezeTimer > 0) {
-                    this._spawnParticles(alien.group.position.clone().add(new THREE.Vector3(0, 1.5, 0)), 0x67e8f9, 18, 11);
-                    this._spawnShockwave(alien.group.position.clone().add(new THREE.Vector3(0, 1.2, 0)), 5.5, 0x67e8f9, 0.26);
+                    if (!this._vTmpIce) this._vTmpIce = new THREE.Vector3();
+                    const ap = alien.group.position;
+                    this._spawnParticles(this._vTmpIce.set(ap.x, ap.y + 1.5, ap.z), 0x67e8f9, 14, 11);
+                    this._spawnShockwave(this._vTmpIce.set(ap.x, ap.y + 1.2, ap.z), 5.5, 0x67e8f9, 0.26);
                 }
 
                 gameCtx.onAlienKilled(alien);
@@ -1434,7 +1440,9 @@
                                 a.knockVel.z += (dz / d) * (a.cfg.isBoss ? 4 : 11);
                             }
                             a.shockTimer = Math.max(a.shockTimer, 0.5);
-                            this.damageAlien(a, v.dmg * 0.28, a.group.position.clone().add(new THREE.Vector3(0, 1.3, 0)), 0x38bdf8, false, 1.75, gameCtx);
+                            if (!this._vTmpTrap) this._vTmpTrap = new THREE.Vector3();
+                            const ap = a.group.position;
+                            this.damageAlien(a, v.dmg * 0.28, this._vTmpTrap.set(ap.x, ap.y + 1.3, ap.z), 0x38bdf8, false, 1.75, gameCtx);
                         }
                     }
                 }
@@ -1773,7 +1781,9 @@
                         if (d <= fp.radius + a.radius) {
                             a.burnTimer = Math.max(a.burnTimer, 3.0);
                             a.polymerCoatTimer = Math.max(a.polymerCoatTimer, 3.0);
-                            this.damageAlien(a, fp.dmg, a.group.position.clone().add(new THREE.Vector3(0, 1.2, 0)), 0xf97316, false, 1.75, gameCtx);
+                            if (!this._vTmpFP) this._vTmpFP = new THREE.Vector3();
+                            const ap = a.group.position;
+                            this.damageAlien(a, fp.dmg, this._vTmpFP.set(ap.x, ap.y + 1.2, ap.z), 0xf97316, false, 1.75, gameCtx);
                         }
                     }
                 }

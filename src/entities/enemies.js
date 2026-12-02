@@ -189,7 +189,7 @@
             const chestW = isHeavyFrame ? 1.18 : (isShieldFrame ? 0.92 : 0.72);
             const chest = new THREE.Mesh(this._getGeo('chest_' + chestKey, () => new THREE.BoxGeometry(chestW, 0.62, 0.48)), armorMat);
             chest.position.y = 0.58;
-            chest.castShadow = (isHeavyFrame || isShieldFrame || base.isBoss || type === 'gunner');
+            chest.castShadow = Boolean(base.isBoss);
             chest.userData.hitPart = 'body';
             torsoPivot.add(chest);
 
@@ -962,8 +962,8 @@
                     this._setAlienEmissive(a, 0xff5722, 0.85);
                     if (a.burnTick >= 0.35) {
                         a.burnTick = 0;
-                        const center = pos.clone().add(new THREE.Vector3(0, 1.4, 0));
-                        spawnParticles(center, 0xff6b00, 3, 3.5);
+                        const center = this._vTmp.set(pos.x, pos.y + 1.4, pos.z);
+                        spawnParticles(center, 0xff6b00, 2, 3.5);
                         const killed = onDamageAlien(a, a.polymerCoatTimer > 0 ? 16 : 9.5, center, 0xff5722, false);
                         if (killed) continue;
                     }
@@ -1603,7 +1603,7 @@
             if (a.flinchTimer > 0) a.flinchTimer = Math.max(0, a.flinchTimer - dt);
             if (a.attackWindup > 0) a.attackWindup = Math.max(0, a.attackWindup - dt);
 
-            if (distToPlayer > 52 && a.attackWindup <= 0 && a.burstLeft <= 0 && a.meleeChargeWindup <= 0) {
+            if (distToPlayer > 34 && a.attackWindup <= 0 && a.burstLeft <= 0 && a.meleeChargeWindup <= 0) {
                 if (((a._animLodTick = (a._animLodTick + 1) & 1) === 1)) {
                     if (moving) a.walkPhase += dt * a.strideFreq * slowMult;
                     return;

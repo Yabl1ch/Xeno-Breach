@@ -44,6 +44,13 @@
             this.flowDirX = new Float32Array(this.NAV_DIM * this.NAV_DIM);
             this.flowDirZ = new Float32Array(this.NAV_DIM * this.NAV_DIM);
             this._bfsQueue = new Int32Array(this.NAV_DIM * this.NAV_DIM);
+
+            this._segGridDim = 24;
+            this._segGridCell = 8.0;
+            this._segGridHalf = 96.0;
+            this._boxGrid = Array.from({ length: 24 * 24 }, () => []);
+            this._boxGridBuilt = false;
+            this._boxGridStamp = 0;
         }
 
         build() {
@@ -725,6 +732,7 @@
 
             this._buildLightingAndSky();
             this._buildNavGrid();
+            this._buildStaticSpatialGrid();
         }
 
         /**
@@ -1217,6 +1225,27 @@
             this.scene.add(planetOuterRing);
         }
 
+        _buildStaticSpatialGrid() {
+            const dim = this._segGridDim;
+            const cell = this._segGridCell;
+            const half = this._segGridHalf;
+            for (let k = 0; k < this._boxGrid.length; k++) this._boxGrid[k].length = 0;
+            for (let i = 0; i < this.boxes.length; i++) {
+                const b = this.boxes[i];
+                const x0 = Math.max(0, Math.min(dim - 1, Math.floor((b.minX - 0.5 + half) / cell)));
+                const x1 = Math.max(0, Math.min(dim - 1, Math.floor((b.maxX + 0.5 + half) / cell)));
+                const z0 = Math.max(0, Math.min(dim - 1, Math.floor((b.minZ - 0.5 + half) / cell)));
+                const z1 = Math.max(0, Math.min(dim - 1, Math.floor((b.maxZ + 0.5 + half) / cell)));
+                for (let gz = z0; gz <= z1; gz++) {
+                    const row = gz * dim;
+                    for (let gx = x0; gx <= x1; gx++) {
+                        this._boxGrid[row + gx].push(b);
+                    }
+                }
+            }
+            this._boxGridBuilt = true;
+        }
+
         _buildNavGrid() {
             this.navBlocked.fill(0);
             const pad = 0.75;
@@ -1464,62 +1493,93 @@
             let bestT = 2.0;
             let bestBox = null;
 
-            const testBoxList = (list) => {
-                for (let i = 0; i < list.length; i++) {
-                    const b = list[i];
-                    if (b.playerOnly || b.isTurretBox) continue;
-                    if (b.playerPassable && !checkEnemyBlock && !isEnemyProjectile) continue;
-                    if (b.isShieldScreen && !includeShieldScreens) continue;
-                    if (b.maxX < sMinX || b.minX > sMaxX ||
-                        b.maxZ < sMinZ || b.minZ > sMaxZ ||
-                        b.maxY < sMinY || b.minY > sMaxY) continue;
-                    const t = this._segmentHitsAABB(ax, ay, az, dx, dy, dz, b, expand);
-                    if (t >= 0 && t < bestT) {
-                        bestT = t;
-                        bestBox = b;
-                        if (earlyExit) return true;
-                    }
+            const tryCandidateBox = (b) => {
+                if (b.playerOnly || b.isTurretBox) return false;
+                if (b.playerPassable && !checkEnemyBlock && !isEnemyProjectile) return false;
+                if (b.isShieldScreen && !includeShieldScreens) return false;
+                if (b.maxX < sMinX || b.minX > sMaxX ||
+                    b.maxZ < sMinZ || b.minZ > sMaxZ ||
+                    b.maxY < sMinY || b.minY > sMaxY) return false;
+                const t = this._segmentHitsAABB(ax, ay, az, dx, dy, dz, b, expand);
+                if (t >= 0 && t < bestT) {
+                    bestT = t;
+                    bestBox = b;
+                    if (earlyExit) return true;
                 }
                 return false;
             };
 
-            if (testBoxList(this.boxes) || testBoxList(this.dynamicBoxes)) {
-                return { hit: true, t: bestT, box: bestBox, point: null };
-            }
-
-            // Check Ramps via fine samples with AABB broadphase rejection
-            const dist = Math.hypot(dx, dy, dz);
-            const steps = Math.max(3, Math.ceil(dist / 0.8));
-            const allRamps = this.dynamicRamps.length > 0 ? this.ramps.concat(this.dynamicRamps) : this.ramps;
-            for (let ri = 0; ri < allRamps.length; ri++) {
-                const r = allRamps[ri];
-                const rMinY = Math.min(r.yAtMin, r.yAtMax, r.yBase || 0);
-                const rMaxY = Math.max(r.yAtMin, r.yAtMax);
-                if (r.maxX < sMinX || r.minX > sMaxX ||
-                    r.maxZ < sMinZ || r.minZ > sMaxZ ||
-                    rMaxY < sMinY || rMinY > sMaxY) continue;
-
-                for (let s = 1; s <= steps; s++) {
-                    const t = s / steps;
-                    if (t >= bestT) break;
-                    const px = ax + dx * t;
-                    const py = ay + dy * t;
-                    const pz = az + dz * t;
-                    if (px >= r.minX && px <= r.maxX && pz >= r.minZ && pz <= r.maxZ) {
-                        const rt = r.axis === 'z'
-                            ? (pz - r.minZ) / (r.maxZ - r.minZ)
-                            : (px - r.minX) / (r.maxX - r.minX);
-                        const surfY = r.yAtMin + (r.yAtMax - r.yAtMin) * Math.max(0, Math.min(1, rt));
-                        if (py <= surfY + expand && py >= (r.yBase || 0) - 0.15) {
-                            bestT = t;
-                            bestBox = r;
-                            if (earlyExit) {
+            if (this._boxGridBuilt) {
+                const dim = this._segGridDim;
+                const cell = this._segGridCell;
+                const half = this._segGridHalf;
+                const stamp = ++this._boxGridStamp;
+                const x0 = Math.max(0, Math.min(dim - 1, Math.floor((sMinX + half) / cell)));
+                const x1 = Math.max(0, Math.min(dim - 1, Math.floor((sMaxX + half) / cell)));
+                const z0 = Math.max(0, Math.min(dim - 1, Math.floor((sMinZ + half) / cell)));
+                const z1 = Math.max(0, Math.min(dim - 1, Math.floor((sMaxZ + half) / cell)));
+                for (let gz = z0; gz <= z1; gz++) {
+                    const row = gz * dim;
+                    for (let gx = x0; gx <= x1; gx++) {
+                        const bucket = this._boxGrid[row + gx];
+                        for (let bi = 0; bi < bucket.length; bi++) {
+                            const b = bucket[bi];
+                            if (b._segStamp === stamp) continue;
+                            b._segStamp = stamp;
+                            if (tryCandidateBox(b)) {
                                 return { hit: true, t: bestT, box: bestBox, point: null };
                             }
-                            break;
                         }
                     }
                 }
+            } else {
+                for (let i = 0; i < this.boxes.length; i++) {
+                    if (tryCandidateBox(this.boxes[i])) return { hit: true, t: bestT, box: bestBox, point: null };
+                }
+            }
+
+            for (let i = 0; i < this.dynamicBoxes.length; i++) {
+                if (tryCandidateBox(this.dynamicBoxes[i])) {
+                    return { hit: true, t: bestT, box: bestBox, point: null };
+                }
+            }
+
+            // Check Ramps via fine samples with AABB broadphase rejection (zero array allocation)
+            const dist = Math.hypot(dx, dy, dz);
+            const steps = Math.max(3, Math.ceil(dist / 0.8));
+            const testRampList = (rampList) => {
+                for (let ri = 0; ri < rampList.length; ri++) {
+                    const r = rampList[ri];
+                    const rMinY = Math.min(r.yAtMin, r.yAtMax, r.yBase || 0);
+                    const rMaxY = Math.max(r.yAtMin, r.yAtMax);
+                    if (r.maxX < sMinX || r.minX > sMaxX ||
+                        r.maxZ < sMinZ || r.minZ > sMaxZ ||
+                        rMaxY < sMinY || rMinY > sMaxY) continue;
+
+                    for (let s = 1; s <= steps; s++) {
+                        const t = s / steps;
+                        if (t >= bestT) break;
+                        const px = ax + dx * t;
+                        const py = ay + dy * t;
+                        const pz = az + dz * t;
+                        if (px >= r.minX && px <= r.maxX && pz >= r.minZ && pz <= r.maxZ) {
+                            const rt = r.axis === 'z'
+                                ? (pz - r.minZ) / (r.maxZ - r.minZ)
+                                : (px - r.minX) / (r.maxX - r.minX);
+                            const surfY = r.yAtMin + (r.yAtMax - r.yAtMin) * Math.max(0, Math.min(1, rt));
+                            if (py <= surfY + expand && py >= (r.yBase || 0) - 0.15) {
+                                bestT = t;
+                                bestBox = r;
+                                if (earlyExit) return true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                return false;
+            };
+            if (testRampList(this.ramps) || (this.dynamicRamps.length > 0 && testRampList(this.dynamicRamps))) {
+                return { hit: true, t: bestT, box: bestBox, point: null };
             }
 
             if (bestT <= 1.0) {
@@ -1581,7 +1641,8 @@
             checkRamps(this.dynamicRamps);
 
             const checkBoxes = (list) => {
-                for (const b of list) {
+                for (let i = 0; i < list.length; i++) {
+                    const b = list[i];
                     if (b.jumpable && !b.isShieldScreen && x >= b.minX - 0.35 && x <= b.maxX + 0.35 && z >= b.minZ - 0.35 && z <= b.maxZ + 0.35) {
                         if (currentY >= b.maxY - 0.55 && b.maxY > floorY) {
                             floorY = b.maxY;
@@ -1589,8 +1650,17 @@
                     }
                 }
             };
-            checkBoxes(this.boxes);
-            checkBoxes(this.dynamicBoxes);
+            if (this._boxGridBuilt) {
+                const dim = this._segGridDim;
+                const cell = this._segGridCell;
+                const half = this._segGridHalf;
+                const gx = Math.max(0, Math.min(dim - 1, Math.floor((x + half) / cell)));
+                const gz = Math.max(0, Math.min(dim - 1, Math.floor((z + half) / cell)));
+                checkBoxes(this._boxGrid[gz * dim + gx]);
+            } else {
+                checkBoxes(this.boxes);
+            }
+            if (this.dynamicBoxes.length > 0) checkBoxes(this.dynamicBoxes);
             return floorY;
         }
 
