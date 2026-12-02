@@ -1448,16 +1448,16 @@
             id: 'orbital_strike',
             name: 'ОРБИТАЛЬНЫЙ УДАР «МЕТЕОР»',
             shortName: 'Орбита-Удар',
-            desc: 'Вызывает в точку прицела мощный орбитальный луч и сокрушительный взрыв по боссам!',
+            desc: 'Открывает сверху орбитальный картридж выбора координат — орбитальная пушка выжигает всех роботов в радиусе 100 метров!',
             color: '#FACC15',
             hex: 0xfacc15,
-            cooldown: 14.5,
+            cooldown: 16.0,
             energyCost: 34,
-            duration: 1.5,
-            radius: 14.5,
-            power: 440,
-            costCrystals: 15,
-            starterSlot: -1
+            duration: 2.2,
+            radius: 100.0,
+            power: 680,
+            costCrystals: 0,
+            starterSlot: 5
         },
         {
             id: 'vortex_trap',
@@ -1752,13 +1752,33 @@
         },
         {
             id: 'wall_gatling',
-            name: 'Навесной Мини-Гатлинг',
-            shortName: 'Мини-Гатлинг',
+            name: 'Сдвоенные Мини-Гатлинги (x2)',
+            shortName: 'Гатлинг x2',
             unlockCoins: 150,
-            applyCoins: 45,
-            dmg: 22,
+            applyCoins: 55,
+            dmg: 28,
             color: '#f97316',
-            desc: 'Устанавливает автоматический пулемёт Гатлинга прямо поверх стены!'
+            desc: 'Устанавливает 2 полноценных скорострельных мини-гатлинга по краям гребня стены!'
+        },
+        {
+            id: 'wall_gatling_battery',
+            name: 'Батарея Мини-Гатлингов (x3)',
+            shortName: 'Батарея x3',
+            unlockCoins: 240,
+            applyCoins: 85,
+            dmg: 32,
+            color: '#fb923c',
+            desc: 'Монтирует боевую батарею из 3 полноценных мини-гатлингов вдоль всей стены!'
+        },
+        {
+            id: 'wall_rail_gatling',
+            name: 'Гаусс-Мини-Гатлинги (x2)',
+            shortName: 'Гаусс-Твин',
+            unlockCoins: 340,
+            applyCoins: 120,
+            dmg: 44,
+            color: '#22d3ee',
+            desc: 'Устанавливает 2 бронебойных электро-гатлинга на стену: 44 урона, шок-стан и дальность 60м!'
         },
         {
             id: 'laser_fence',

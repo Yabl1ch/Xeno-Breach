@@ -370,6 +370,7 @@
                 rampRef: null,
                 coverMeshes: [],
                 mountedTurret: null,
+                mountedTurrets: [],
                 isSpikeTrap: Boolean(bp.isSpikeTrap)
             };
 
@@ -821,9 +822,40 @@
                 };
                 this.map.dynamicBoxes.push(sBox);
                 st.boxes.push(sBox);
-            } else if (attId === 'wall_gatling') {
-                const tObj = this.spawnTurret('gatling_mini', st.x, st.y + st.height, st.z, 9999, gameCtx);
-                st.mountedTurret = tObj;
+            } else if (attId === 'wall_gatling' || attId === 'wall_gatling_battery' || attId === 'wall_rail_gatling') {
+                if (!st.mountedTurrets) st.mountedTurrets = [];
+                const ang = st.rotY || ((st.rotIdx || 0) * Math.PI * 0.5);
+                const cosA = Math.cos(ang);
+                const sinA = Math.sin(ang);
+                const mountMini = (lx, ly, lz, tStats) => {
+                    const wx = st.x + lx * cosA + lz * sinA;
+                    const wz = st.z - lx * sinA + lz * cosA;
+                    if (ly > 0.05) {
+                        const riser = new THREE.Mesh(
+                            new THREE.CylinderGeometry(0.28, 0.36, ly + 0.15, 8),
+                            new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.8, roughness: 0.3 })
+                        );
+                        riser.position.set(lx, st.height + ly * 0.5, lz);
+                        st.group.add(riser);
+                    }
+                    const tObj = this.spawnTurret('gatling_mini', wx, st.y + st.height + ly, wz, 9999, gameCtx, tStats, true);
+                    st.mountedTurrets.push(tObj);
+                    st.mountedTurret = tObj;
+                };
+                if (attId === 'wall_gatling') {
+                    const twinStats = { damage: 28, fireRate: 0.08, range: 52, maxHp: 840, noBox: true };
+                    mountMini(-1.55, 0, 0, twinStats);
+                    mountMini(1.55, 0, 0, twinStats);
+                } else if (attId === 'wall_gatling_battery') {
+                    const batStats = { damage: 32, fireRate: 0.072, range: 56, maxHp: 900, noBox: true };
+                    mountMini(-0.85, 0.24, 0, batStats);
+                    mountMini(0, 0.52, 0, batStats);
+                    mountMini(0.85, 0.24, 0, batStats);
+                } else {
+                    const railStats = { damage: 44, fireRate: 0.085, range: 60, maxHp: 940, isShock: true, colorHex: 0x22d3ee, noBox: true };
+                    mountMini(-1.95, 0.16, 0, railStats);
+                    mountMini(1.95, 0.16, 0, railStats);
+                }
             } else if (attId === 'repair_node') {
                 const coil = new THREE.Mesh(
                     new THREE.TorusGeometry(0.55, 0.08, 6, 16),
@@ -893,10 +925,16 @@
             const idx = this.structures.indexOf(struct);
             if (idx !== -1) this.structures.splice(idx, 1);
 
-            if (struct.mountedTurret) {
-                const ti = this.turrets.indexOf(struct.mountedTurret);
+            const allMounted = (struct.mountedTurrets && struct.mountedTurrets.length > 0)
+                ? struct.mountedTurrets
+                : (struct.mountedTurret ? [struct.mountedTurret] : []);
+            for (const mt of allMounted) {
+                if (mt.box) {
+                    this.map.dynamicBoxes = this.map.dynamicBoxes.filter(b => b !== mt.box);
+                }
+                const ti = this.turrets.indexOf(mt);
                 if (ti !== -1) {
-                    this.scene.remove(struct.mountedTurret.group);
+                    this.scene.remove(mt.group);
                     this.turrets.splice(ti, 1);
                 }
             }
@@ -943,7 +981,9 @@
             const isMortar = (kind === 'mortar');
             const isRepair = (kind === 'repair');
             const permanent = Boolean(isPermanent || isMini || !Number.isFinite(duration));
-            const accentHex = isGatling ? 0xf97316 : (isTesla ? 0x38bdf8 : (isMortar ? 0xfacc15 : (isRepair ? 0x34d399 : 0x4ade80)));
+            const accentHex = (customStats && customStats.colorHex)
+                ? customStats.colorHex
+                : (isGatling ? 0xf97316 : (isTesla ? 0x38bdf8 : (isMortar ? 0xfacc15 : (isRepair ? 0x34d399 : 0x4ade80))));
             const group = new THREE.Group();
             group.position.set(x, y, z);
 
@@ -1038,7 +1078,7 @@
                 group.add(holoHalo);
             }
 
-            if (isMini) group.scale.setScalar(0.84);
+            if (isMini) group.scale.setScalar(0.94);
 
             // Overhead 3D Health Bar so players see when robots attack their Gatlings!
             const hpBg = new THREE.Mesh(
@@ -1055,19 +1095,20 @@
 
             this.scene.add(group);
 
-            const dmg = customStats ? customStats.damage
-                : (isGatling ? (isMini ? 20 : 28)
+            const dmg = (customStats && customStats.damage !== undefined) ? customStats.damage
+                : (isGatling ? 28
                     : (isTesla ? 42
                         : (isMortar ? 115
                             : (isRepair ? 0 : 32))));
-            const fireInterval = customStats ? customStats.fireRate
-                : (isGatling ? (isMini ? 0.115 : 0.075)
+            const fireInterval = (customStats && customStats.fireRate !== undefined) ? customStats.fireRate
+                : (isGatling ? 0.08
                     : (isTesla ? 0.42
                         : (isMortar ? 1.55
                             : (isRepair ? 0.85 : 0.26))));
-            const range = customStats ? customStats.range
-                : (isGatling ? 46 : (isTesla ? 34 : (isMortar ? 62 : (isRepair ? 14 : 38))));
-            const baseHp = isRepair ? 1120 : (isMortar ? 1080 : (isTesla ? 960 : (isGatling ? 760 : 380)));
+            const range = (customStats && customStats.range !== undefined) ? customStats.range
+                : (isGatling ? 52 : (isTesla ? 34 : (isMortar ? 62 : (isRepair ? 14 : 38))));
+            const baseHp = (customStats && customStats.maxHp !== undefined) ? customStats.maxHp
+                : (isRepair ? 1120 : (isMortar ? 1080 : (isTesla ? 960 : (isGatling ? 840 : 380))));
 
             const tObj = {
                 kind,
@@ -1075,6 +1116,7 @@
                 isTesla,
                 isMortar,
                 isRepair,
+                isShock: Boolean(customStats && customStats.isShock),
                 permanent,
                 group,
                 headPivot,
@@ -1098,16 +1140,18 @@
                 box: null
             };
 
-            // Register soft turret collision against robots (robots must walk around or break the turret!)
-            const tBox = {
-                minX: x - 0.85, maxX: x + 0.85,
-                minY: y, maxY: y + 1.9,
-                minZ: z - 0.85, maxZ: z + 0.85,
-                jumpable: false, navSolid: true, isTurretBox: true,
-                turretRef: tObj
-            };
-            tObj.box = tBox;
-            this.map.dynamicBoxes.push(tBox);
+            if (!customStats || !customStats.noBox) {
+                // Register soft turret collision against robots (robots must walk around or break the turret!)
+                const tBox = {
+                    minX: x - 0.85, maxX: x + 0.85,
+                    minY: y, maxY: y + 1.9,
+                    minZ: z - 0.85, maxZ: z + 0.85,
+                    jumpable: false, navSolid: true, isTurretBox: true,
+                    turretRef: tObj
+                };
+                tObj.box = tBox;
+                this.map.dynamicBoxes.push(tBox);
+            }
 
             // Respect max temporary turret cap without ever evicting permanent Coin-built Gatlings!
             const maxAllowed = this.maxTurrets + 2;
@@ -1266,8 +1310,8 @@
                             }
                         } else {
                             combat._spawnTracer(muzzleWorld, aCenter, t.color, t.isGatling ? 0.045 : 0.075);
-                            if (!t.isGatling) {
-                                target.shockTimer = Math.max(target.shockTimer, 0.45);
+                            if (!t.isGatling || t.isShock) {
+                                target.shockTimer = Math.max(target.shockTimer, t.isShock ? 0.85 : 0.45);
                             }
                             if (canPullTurretAggro && (!target.aggroTurret || target.aggroTurret.hp <= 0)) {
                                 target.aggroTurret = t;

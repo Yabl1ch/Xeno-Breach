@@ -29,9 +29,11 @@
             this.particles = [];
             this.pickups = [];
 
-            // Polymer Glove Loadout (6 Active Slots out of 12 total abilities!)
-            this.unlockedPowers = new Set([0, 1, 2, 3, 4, 5]);
-            this.equippedGloveSlots = [0, 1, 2, 3, 4, 5]; // [Q, E, F/R, T, V, Y]
+            // Polymer Glove Loadout (6 Active Slots out of 12 total abilities, with Orbital Strike ready on [Y]!)
+            const orbIdx = XB.GLOVE_POWERS.findIndex(p => p.id === 'orbital_strike');
+            const starterLast = orbIdx !== -1 ? orbIdx : 5;
+            this.unlockedPowers = new Set([0, 1, 2, 3, 4, 5, starterLast]);
+            this.equippedGloveSlots = [0, 1, 2, 3, 4, starterLast]; // [Q, E, F/R, T, V, Y]
             this.activeSlotIndex = 0;
 
             this.polymerEnergy = 100;
@@ -122,8 +124,10 @@
             this.pickups.forEach(pk => this.scene.remove(pk.mesh));
             this.pickups = [];
 
-            this.unlockedPowers = new Set([0, 1, 2, 3, 4, 5]);
-            this.equippedGloveSlots = [0, 1, 2, 3, 4, 5];
+            const orbIdx = XB.GLOVE_POWERS.findIndex(p => p.id === 'orbital_strike');
+            const starterLast = orbIdx !== -1 ? orbIdx : 5;
+            this.unlockedPowers = new Set([0, 1, 2, 3, 4, 5, starterLast]);
+            this.equippedGloveSlots = [0, 1, 2, 3, 4, starterLast];
             this.activeSlotIndex = 0;
 
             this.baseMaxPolymerEnergy = 100;
@@ -240,6 +244,20 @@
                 return false;
             }
 
+            const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+            const pPos = gameCtx.playerPos;
+
+            if (power.id === 'orbital_strike') {
+                if (gameCtx && typeof gameCtx.openOrbitalCartridge === 'function' && !gameCtx.targetPos) {
+                    if (slotIdx >= 0) this.activeSlotIndex = slotIdx;
+                    gameCtx.openOrbitalCartridge(powerIdx, slotIdx);
+                    return true;
+                }
+                const tx = gameCtx.targetPos ? gameCtx.targetPos.x : Math.max(-this.map.ARENA_LIMIT_X + 3, Math.min(this.map.ARENA_LIMIT_X - 3, pPos.x + forward.x * 24));
+                const tz = gameCtx.targetPos ? gameCtx.targetPos.z : Math.max(-this.map.ARENA_LIMIT_Z + 3, Math.min(this.map.ARENA_LIMIT_Z - 3, pPos.z + forward.z * 24));
+                return this.triggerOrbitalStrikeAt(tx, tz, powerIdx, slotIdx, gameCtx);
+            }
+
             if (slotIdx >= 0) this.activeSlotIndex = slotIdx;
             this.polymerEnergy -= energyCost;
 
@@ -250,8 +268,6 @@
             this.sound.playGloveCast(power.id);
 
             const origin = this.vm.getGloveWorldPos();
-            const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
-            const pPos = gameCtx.playerPos;
 
             if (power.id === 'shield') {
                 const dur = power.duration * areaMult;
@@ -419,35 +435,9 @@
                 }
                 gameCtx.showToast(`ПОЛИМЕР-ТУРЕЛЬ РАЗВЁРНУТА (${Math.round(power.duration * areaMult)}с)`, power.color);
             } else if (power.id === 'orbital_strike') {
-                this.raycaster.setFromCamera(new THREE.Vector2(0, 0), this.camera);
-                const strikePt = pPos.clone().addScaledVector(new THREE.Vector3(forward.x, 0, forward.z).normalize(), 24);
-                const targetMeshes = this._collectTargetMeshes(false);
-                const hits = this.raycaster.intersectObjects(targetMeshes, true);
-                if (hits.length > 0 && hits[0].distance < 95) {
-                    strikePt.copy(hits[0].point);
-                }
-                const skyTop = new THREE.Vector3(strikePt.x, strikePt.y + 46, strikePt.z);
-                this._spawnTracer(skyTop, strikePt, 0xfacc15, 0.85);
-                this._spawnTracer(skyTop, strikePt, 0xffffff, 0.35);
-                const blastR = power.radius * areaMult;
-                this._spawnShockwave(strikePt, blastR, power.hex, 0.55);
-                this._spawnShockwave(strikePt, blastR * 0.6, 0xf97316, 0.42);
-                this._spawnParticles(strikePt, power.hex, 34, 18);
-                this.sound.playExplosion();
-                XB.events.emit('camera:shake', { intensity: 0.45 });
-                let hitCount = 0;
-                for (let i = this.enemies.aliens.length - 1; i >= 0; i--) {
-                    const a = this.enemies.aliens[i];
-                    if (a.dying) continue;
-                    const d = a.group.position.distanceTo(strikePt);
-                    if (d <= blastR + a.radius) {
-                        a.burnTimer = Math.max(a.burnTimer, 5.0);
-                        a.shockTimer = Math.max(a.shockTimer, 2.5);
-                        hitCount++;
-                        this.damageAlien(a, power.power * powMult, a.group.position.clone().add(new THREE.Vector3(0, 1.4, 0)), power.hex, false, 1.75, gameCtx);
-                    }
-                }
-                gameCtx.showToast(`ОРБИТАЛЬНЫЙ УДАР: НАКРЫТО ${hitCount}`, power.color);
+                const tx = Math.max(-this.map.ARENA_LIMIT_X + 3, Math.min(this.map.ARENA_LIMIT_X - 3, pPos.x + forward.x * 24));
+                const tz = Math.max(-this.map.ARENA_LIMIT_Z + 3, Math.min(this.map.ARENA_LIMIT_Z - 3, pPos.z + forward.z * 24));
+                this._executeOrbitalStrikeFx(tx, tz, power, powMult, areaMult, gameCtx);
             } else if (power.id === 'vortex_trap') {
                 this.raycaster.setFromCamera(new THREE.Vector2(0, 0), this.camera);
                 const flatFwd = new THREE.Vector3(forward.x, 0, forward.z).normalize();
@@ -484,6 +474,89 @@
 
             XB.events.emit('hud:sync');
             return true;
+        }
+
+        triggerOrbitalStrikeAt(tx, tz, powerIdx, slotIdx, gameCtx) {
+            const pIdx = (powerIdx !== null && powerIdx !== undefined)
+                ? powerIdx
+                : XB.GLOVE_POWERS.findIndex(p => p.id === 'orbital_strike');
+            const power = XB.GLOVE_POWERS[pIdx];
+            if (!power) return false;
+
+            const upg = this.gloveUpgrades[pIdx] || { power: 1, area: 1, efficiency: 1 };
+            const effMult = Math.max(0.58, 1 - (upg.efficiency - 1) * 0.08);
+            const areaMult = 1 + (upg.area - 1) * 0.14;
+            const powMult = 1 + (upg.power - 1) * 0.22;
+
+            const cdLeft = this.gloveCooldowns[pIdx] || 0;
+            if (cdLeft > 0) {
+                gameCtx.showToast(`${power.shortName}: КД ${cdLeft.toFixed(1)}с`, '#94a3b8');
+                return false;
+            }
+            const energyCost = Math.max(8, Math.round(power.energyCost * effMult));
+            if (this.polymerEnergy < energyCost) {
+                gameCtx.showToast(`НУЖНО ${energyCost} ПОЛИМЕРА!`, '#f59e0b');
+                return false;
+            }
+
+            if (slotIdx >= 0) this.activeSlotIndex = slotIdx;
+            this.polymerEnergy -= energyCost;
+            const armorCdMult = gameCtx.armor ? gameCtx.armor.gloveCdMult : 1.0;
+            this.gloveCooldowns[pIdx] = power.cooldown * armorCdMult * effMult;
+
+            this.vm.triggerGloveCast(power.id, power.hex);
+            this.sound.playGloveCast(power.id);
+            this._executeOrbitalStrikeFx(tx, tz, power, powMult, areaMult, gameCtx);
+            XB.events.emit('hud:sync');
+            return true;
+        }
+
+        _executeOrbitalStrikeFx(rawX, rawZ, power, powMult, areaMult, gameCtx) {
+            const limX = this.map.ARENA_LIMIT_X - 2;
+            const limZ = this.map.ARENA_LIMIT_Z - 2;
+            const tx = Math.max(-limX, Math.min(limX, Number(rawX) || 0));
+            const tz = Math.max(-limZ, Math.min(limZ, Number(rawZ) || 0));
+            const ty = this.map.getFloorHeightAt(tx, tz, 2.0);
+            const strikePt = new THREE.Vector3(tx, ty, tz);
+            const skyTop = new THREE.Vector3(tx, ty + 115, tz);
+
+            // Massive multi-layered orbital cannon laser beam
+            this._spawnTracer(skyTop, strikePt, 0xfacc15, 2.1);
+            this._spawnTracer(skyTop, strikePt, 0xf97316, 1.35);
+            this._spawnTracer(skyTop, strikePt, 0xffffff, 0.65);
+
+            const blastR = power.radius * areaMult; // Base 100m!
+            this._spawnShockwave(strikePt, Math.min(28, blastR * 0.25), 0xffffff, 0.45);
+            this._spawnShockwave(strikePt, blastR * 0.55, 0xf97316, 0.65);
+            this._spawnShockwave(strikePt, blastR, power.hex, 0.85);
+            this._spawnParticles(strikePt, power.hex, 42, 24);
+            this.sound.playExplosion();
+            XB.events.emit('camera:shake', { intensity: 0.65 });
+
+            let hitCount = 0;
+            for (let i = this.enemies.aliens.length - 1; i >= 0; i--) {
+                const a = this.enemies.aliens[i];
+                if (a.dying) continue;
+                const ap = a.group.position;
+                const dXZ = Math.hypot(ap.x - tx, ap.z - tz);
+                if (dXZ <= blastR + a.radius) {
+                    a.burnTimer = Math.max(a.burnTimer, 6.5);
+                    a.shockTimer = Math.max(a.shockTimer, 2.8);
+                    a.polymerCoatTimer = Math.max(a.polymerCoatTimer, 5.0);
+                    const coreMult = dXZ <= 28 ? 1.35 : 1.0;
+                    hitCount++;
+                    this.damageAlien(
+                        a,
+                        power.power * powMult * coreMult,
+                        ap.clone().add(new THREE.Vector3(0, 1.4, 0)),
+                        power.hex,
+                        false,
+                        1.75,
+                        gameCtx
+                    );
+                }
+            }
+            gameCtx.showToast(`ОРБИТАЛЬНЫЙ УДАР (${Math.round(blastR)}М): СОЖЖЕНО ${hitCount}`, power.color);
         }
 
         /**

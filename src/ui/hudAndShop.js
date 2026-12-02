@@ -127,6 +127,13 @@
             this.pauseScreen = document.getElementById('pause-screen');
             this.shopScreen = document.getElementById('shop-screen');
             this.gameoverScreen = document.getElementById('gameover-screen');
+            this.elOrbitalOverlay = document.getElementById('orbital-cartridge-overlay');
+            this.elOrbitalCanvas = document.getElementById('orbital-map-canvas');
+            this.elOrbitalCtx = this.elOrbitalCanvas ? this.elOrbitalCanvas.getContext('2d') : null;
+            this.elOrbitalCoords = document.getElementById('orb-coords-lbl');
+            this.elOrbitalHits = document.getElementById('orb-hits-lbl');
+            this.orbitalHoverWorld = { x: 0, z: 0 };
+            this.orbitalActivePowerIdx = null;
             this.touchControls = document.getElementById('touch-controls');
             this.btnShopHud = document.getElementById('btn-shop');
 
@@ -303,6 +310,177 @@
                     this.game.buySupply('full');
                     this.renderShop();
                 });
+            }
+
+            if (this.elOrbitalCanvas) {
+                const canvasToWorld = (clientX, clientY) => {
+                    const rect = this.elOrbitalCanvas.getBoundingClientRect();
+                    const nx = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+                    const nz = Math.max(0, Math.min(1, (clientY - rect.top) / Math.max(1, rect.height)));
+                    return {
+                        x: (nx - 0.5) * 192,
+                        z: (nz - 0.5) * 192
+                    };
+                };
+                this.elOrbitalCanvas.addEventListener('mousemove', (e) => {
+                    if (this.game.state !== 'ORBITAL') return;
+                    this.orbitalHoverWorld = canvasToWorld(e.clientX, e.clientY);
+                    this.renderOrbitalCartridge();
+                });
+                this.elOrbitalCanvas.addEventListener('click', (e) => {
+                    if (this.game.state !== 'ORBITAL') return;
+                    const pt = canvasToWorld(e.clientX, e.clientY);
+                    this.game.confirmOrbitalStrike(pt.x, pt.z);
+                });
+                this.elOrbitalCanvas.addEventListener('contextmenu', (e) => {
+                    e.preventDefault();
+                    if (this.game.state === 'ORBITAL') this.game.cancelOrbitalCartridge();
+                });
+            }
+            const orbSelfBtn = document.getElementById('btn-orbital-self');
+            if (orbSelfBtn) {
+                orbSelfBtn.addEventListener('click', () => {
+                    if (this.game.state === 'ORBITAL') {
+                        this.game.confirmOrbitalStrike(this.game.player.pos.x, this.game.player.pos.z);
+                    }
+                });
+            }
+            const orbCancelBtn = document.getElementById('btn-orbital-cancel');
+            if (orbCancelBtn) {
+                orbCancelBtn.addEventListener('click', () => {
+                    if (this.game.state === 'ORBITAL') this.game.cancelOrbitalCartridge();
+                });
+            }
+        }
+
+        openOrbitalCartridge(powerIdx) {
+            this.orbitalActivePowerIdx = powerIdx;
+            const pPos = this.game.player.pos;
+            const fwdX = -Math.sin(this.game.player.yaw);
+            const fwdZ = -Math.cos(this.game.player.yaw);
+            this.orbitalHoverWorld = {
+                x: Math.max(-90, Math.min(90, pPos.x + fwdX * 22)),
+                z: Math.max(-90, Math.min(90, pPos.z + fwdZ * 22))
+            };
+            if (this.elOrbitalOverlay) this.elOrbitalOverlay.classList.remove('hidden');
+            this.renderOrbitalCartridge();
+        }
+
+        closeOrbitalCartridge() {
+            if (this.elOrbitalOverlay) this.elOrbitalOverlay.classList.add('hidden');
+        }
+
+        renderOrbitalCartridge() {
+            if (!this.elOrbitalCtx || !this.elOrbitalCanvas) return;
+            const g = this.game;
+            const ctx = this.elOrbitalCtx;
+            const w = this.elOrbitalCanvas.width;
+            const h = this.elOrbitalCanvas.height;
+            const halfWorld = 96;
+            const toPx = (wx, wz) => ({
+                px: ((wx + halfWorld) / (halfWorld * 2)) * w,
+                py: ((wz + halfWorld) / (halfWorld * 2)) * h
+            });
+
+            ctx.fillStyle = '#040b08';
+            ctx.fillRect(0, 0, w, h);
+
+            // Subtle tactical coordinate grid
+            ctx.strokeStyle = 'rgba(74, 222, 128, 0.12)';
+            ctx.lineWidth = 1;
+            const step = w / 8;
+            for (let i = 1; i < 8; i++) {
+                const pos = i * step;
+                ctx.beginPath(); ctx.moveTo(pos, 0); ctx.lineTo(pos, h); ctx.stroke();
+                ctx.beginPath(); ctx.moveTo(0, pos); ctx.lineTo(w, pos); ctx.stroke();
+            }
+
+            // Static map geometry footprint
+            ctx.fillStyle = 'rgba(30, 58, 46, 0.65)';
+            for (const b of g.map.boxes) {
+                if (b.minY > 2.2) continue;
+                const p0 = toPx(b.minX, b.minZ);
+                const p1 = toPx(b.maxX, b.maxZ);
+                ctx.fillRect(p0.px, p0.py, Math.max(2, p1.px - p0.px), Math.max(2, p1.py - p0.py));
+            }
+
+            // Player structures & turrets
+            if (g.building) {
+                ctx.fillStyle = 'rgba(103, 232, 249, 0.8)';
+                for (const st of g.building.structures) {
+                    const { px, py } = toPx(st.x, st.z);
+                    ctx.fillRect(px - 3, py - 3, 6, 6);
+                }
+                ctx.fillStyle = '#f97316';
+                for (const t of g.building.turrets) {
+                    const { px, py } = toPx(t.x, t.z);
+                    ctx.fillRect(px - 2.5, py - 2.5, 5, 5);
+                }
+            }
+
+            const pIdx = this.orbitalActivePowerIdx !== null
+                ? this.orbitalActivePowerIdx
+                : XB.GLOVE_POWERS.findIndex(p => p.id === 'orbital_strike');
+            const pCfg = XB.GLOVE_POWERS[pIdx] || { radius: 100 };
+            const upg = g.combat.gloveUpgrades[pIdx] || { area: 1 };
+            const areaMult = 1 + (upg.area - 1) * 0.14;
+            const blastRadius = (pCfg.radius || 100) * areaMult;
+            const blastPx = (blastRadius / (halfWorld * 2)) * w;
+            const tx = this.orbitalHoverWorld.x;
+            const tz = this.orbitalHoverWorld.z;
+            const hoverPx = toPx(tx, tz);
+
+            // Enemies & blast zone capture highlighting
+            let caughtCount = 0;
+            for (const a of g.enemies.aliens) {
+                if (a.dying) continue;
+                const ap = a.group.position;
+                const inside = Math.hypot(ap.x - tx, ap.z - tz) <= blastRadius + a.radius;
+                if (inside) caughtCount++;
+                const { px, py } = toPx(ap.x, ap.z);
+                ctx.fillStyle = inside ? '#fde047' : (a.cfg.isBoss ? '#f43f5e' : '#fb7185');
+                ctx.beginPath();
+                ctx.arc(px, py, a.cfg.isBoss ? 5.5 : (inside ? 4.0 : 3.0), 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // Player marker
+            const pPx = toPx(g.player.pos.x, g.player.pos.z);
+            ctx.fillStyle = '#4ade80';
+            ctx.beginPath();
+            ctx.arc(pPx.px, pPx.py, 5.2, 0, Math.PI * 2);
+            ctx.fill();
+
+            // 100m Orbital Strike Blast Ring & Reticle
+            ctx.save();
+            ctx.fillStyle = 'rgba(250, 204, 21, 0.14)';
+            ctx.strokeStyle = 'rgba(250, 204, 21, 0.92)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(hoverPx.px, hoverPx.py, blastPx, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.setLineDash([6, 4]);
+            ctx.strokeStyle = 'rgba(249, 115, 22, 0.78)';
+            ctx.beginPath();
+            ctx.arc(hoverPx.px, hoverPx.py, Math.min(blastPx * 0.28, 36), 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            ctx.strokeStyle = '#fde047';
+            ctx.lineWidth = 1.8;
+            ctx.beginPath();
+            ctx.moveTo(hoverPx.px - 12, hoverPx.py); ctx.lineTo(hoverPx.px + 12, hoverPx.py);
+            ctx.moveTo(hoverPx.px, hoverPx.py - 12); ctx.lineTo(hoverPx.px, hoverPx.py + 12);
+            ctx.stroke();
+            ctx.restore();
+
+            if (this.elOrbitalCoords) {
+                this.elOrbitalCoords.textContent = `X: ${Math.round(tx)} • Z: ${Math.round(tz)}`;
+            }
+            if (this.elOrbitalHits) {
+                this.elOrbitalHits.textContent = `В ЗОНЕ ${Math.round(blastRadius)}М: ${caughtCount} ЕД.`;
             }
         }
 

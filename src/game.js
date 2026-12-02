@@ -35,6 +35,8 @@
             this.coinDmgLvl = 0;
             this.coinArmorLvl = 0;
             this._autoSaveTimer = 12;
+            this.pendingOrbitalPowerIdx = null;
+            this.pendingOrbitalSlotIdx = -1;
             const savedSettings = this.loadSettings();
             this.autoNextWave = Boolean(savedSettings.autoNextWave);
             this.autoWaveTimer = 0;
@@ -243,7 +245,8 @@
                     spawnParticles: (p, c, n, s) => this.combat._spawnParticles(p, c, n, s),
                     spawnShockwave: (p, r, c, l) => this.combat._spawnShockwave(p, r, c, l),
                     onCollectPickup: (pk, silent) => this.onCollectPickup(pk, silent),
-                    onWaveButtonHit: () => this.onWaveButtonHit()
+                    onWaveButtonHit: () => this.onWaveButtonHit(),
+                    openOrbitalCartridge: (pIdx, sIdx) => this.openOrbitalCartridge(pIdx, sIdx)
                 };
             }
             const ctx = this._combatCtx;
@@ -370,6 +373,12 @@
                     if (e.code === 'KeyB' || e.code === 'Tab' || e.code === 'Escape') this.closeShop();
                 } else if (this.state === 'PAUSED' && !wasDown) {
                     if (e.code === 'KeyP' || e.code === 'Escape') this.resumeGame();
+                } else if (this.state === 'ORBITAL' && !wasDown) {
+                    if (e.code === 'Escape') this.cancelOrbitalCartridge();
+                    else if (e.code === 'Space' || e.code === 'Enter') {
+                        e.preventDefault();
+                        this.confirmOrbitalStrike(this.player.pos.x, this.player.pos.z);
+                    }
                 }
             });
 
@@ -1014,6 +1023,44 @@
             this.state = 'PLAYING';
             this.ui.shopScreen.classList.add('hidden');
             this.clock.getDelta();
+            this.ui.syncHUD();
+            if (!this.isTouchDevice) this._requestPointerLockSafe();
+        }
+
+        openOrbitalCartridge(powerIdx, slotIdx) {
+            if (this.ui.wheelOpen) this.ui.closeWheel(false);
+            this.pendingOrbitalPowerIdx = powerIdx;
+            this.pendingOrbitalSlotIdx = slotIdx;
+            this.state = 'ORBITAL';
+            this.mouseDown = false;
+            this.isAiming = false;
+            this.isCharging = false;
+            if (this.ui.elSniperScope) this.ui.elSniperScope.classList.add('hidden');
+            this.ui.crosshair.style.opacity = '1';
+            this.ui.elChargeWrap.classList.remove('show');
+            if (this.ui.openOrbitalCartridge) this.ui.openOrbitalCartridge(powerIdx);
+            this._exitPointerLockSafe();
+        }
+
+        cancelOrbitalCartridge() {
+            if (this.state !== 'ORBITAL') return;
+            this.pendingOrbitalPowerIdx = null;
+            this.pendingOrbitalSlotIdx = -1;
+            this.state = 'PLAYING';
+            if (this.ui.closeOrbitalCartridge) this.ui.closeOrbitalCartridge();
+            this.clock.getDelta();
+            if (!this.isTouchDevice) this._requestPointerLockSafe();
+        }
+
+        confirmOrbitalStrike(wx, wz) {
+            const pIdx = this.pendingOrbitalPowerIdx;
+            const sIdx = this.pendingOrbitalSlotIdx;
+            this.pendingOrbitalPowerIdx = null;
+            this.pendingOrbitalSlotIdx = -1;
+            this.state = 'PLAYING';
+            if (this.ui.closeOrbitalCartridge) this.ui.closeOrbitalCartridge();
+            this.clock.getDelta();
+            this.combat.triggerOrbitalStrikeAt(wx, wz, pIdx, sIdx, this.getCombatContext());
             this.ui.syncHUD();
             if (!this.isTouchDevice) this._requestPointerLockSafe();
         }

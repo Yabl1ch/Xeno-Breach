@@ -213,6 +213,34 @@
         </div>
     </div>
 
+    <!-- ВЕРХНИЙ ТАКТИЧЕСКИЙ КАРТРИДЖ «ОРБИТАЛЬНЫЙ УДАР» -->
+    <div id="orbital-cartridge-overlay" class="hidden" role="dialog" aria-label="Орбитальный удар — выбор цели">
+        <div class="orbital-cartridge-card bento-glass">
+            <div class="orbital-cartridge-head">
+                <div class="orbital-head-left">
+                    <svg class="svg-icon" style="width:18px;height:18px;color:#facc15;" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="12" y1="2" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="22"/><line x1="2" y1="12" x2="6" y2="12"/><line x1="18" y1="12" x2="22" y2="12"/><circle cx="12" cy="12" r="3"/></svg>
+                    <div>
+                        <div class="orbital-title font-sci">КАРТРИДЖ «ОРБИТАЛЬНЫЙ УДАР»</div>
+                        <div class="orbital-sub">Выберите точку на тактической карте • Орбитальная пушка выжжет всё в радиусе 100м</div>
+                    </div>
+                </div>
+                <div class="orbital-meta-pills">
+                    <span class="shop-status-pill coin-ok tabular" id="orb-coords-lbl">X: 0 • Z: 0</span>
+                    <span class="shop-status-pill ready tabular" id="orb-hits-lbl">В ЗОНЕ 100М: 0 ЕД.</span>
+                </div>
+            </div>
+
+            <div class="orbital-map-wrap">
+                <canvas id="orbital-map-canvas" width="420" height="420"></canvas>
+            </div>
+
+            <div class="orbital-cartridge-actions">
+                <button type="button" class="ds-btn-primary orbital-fire-btn" id="btn-orbital-self">УДАР ПО ТЕКУЩЕМУ КВАДРАТУ [SPACE]</button>
+                <button type="button" class="ds-btn-secondary orbital-cancel-btn" id="btn-orbital-cancel">ОТМЕНА [ESC / ПКМ]</button>
+            </div>
+        </div>
+    </div>
+
     <!-- СЕНСОРНОЕ УПРАВЛЕНИЕ -->
     <div id="touch-controls">
         <div id="joystick-zone"><div id="joystick-knob"></div></div>
